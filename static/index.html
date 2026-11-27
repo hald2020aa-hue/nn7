@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e0e10">
+<title>Grabit — تنزيل الفيديو والصوت</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ═════ الرئيسية ═════ -->
+  <section id="view-home" class="view active">
+    <div class="home-top">
+      <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#f6b900"/><path d="M32 14v22m0 0-10-10m10 10 10-10M18 46h28" fill="none" stroke="#1a1400" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Grabit</span></div>
+      <form id="search-form" class="searchbar" autocomplete="off">
+        <button class="go" type="submit" aria-label="بحث"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
+        <input id="q" type="search" inputmode="url" enterkeyhint="search" placeholder="ابحث أو الصق رابط الفيديو" dir="auto">
+        <button id="paste-btn" class="ghost" type="button" aria-label="لصق"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V4h6v1M9 11h6M9 15h4"/></svg></button>
+      </form>
+      <div class="chips" id="source-chips" role="tablist">
+        <button class="chip active" data-src="youtube">YouTube</button>
+        <button class="chip" data-src="soundcloud">SoundCloud</button>
+      </div>
+    </div>
+    <div id="clip-banner" class="banner" hidden>
+      <div><b>رابط منسوخ</b><span id="clip-url" dir="ltr"></span></div>
+      <button id="clip-go" class="btn small">تنزيل</button>
+      <button id="clip-x" class="icon-btn" aria-label="إخفاء">✕</button>
+    </div>
+    <div id="results"></div>
+    <div id="shortcuts-wrap">
+      <h3 class="sec">مواقع شائعة</h3>
+      <div id="shortcuts" class="grid"></div>
+      <p class="hint">افتح أي موقع، انسخ رابط الفيديو، ثم ارجع هنا — أو استخدم «مشاركة» ← Grabit من أي تطبيق بعد تثبيته على الشاشة الرئيسية.</p>
+    </div>
+  </section>
+
+  <!-- ═════ التنزيلات / التشغيل ═════ -->
+  <section id="view-library" class="view">
+    <header class="page-head"><h1>التنزيلات</h1></header>
+    <div id="active-jobs"></div>
+    <div class="chips" id="lib-filter">
+      <button class="chip active" data-f="all">الكل</button>
+      <button class="chip" data-f="video">فيديو</button>
+      <button class="chip" data-f="audio">موسيقى</button>
+    </div>
+    <div id="files"></div>
+  </section>
+
+  <!-- ═════ الإعدادات ═════ -->
+  <section id="view-settings" class="view">
+    <header class="page-head"><h1>الإعدادات</h1></header>
+    <h3 class="sec">التنزيل</h3>
+    <div class="card list">
+      <label class="row"><span>مجلد التنزيل</span><input id="s-dir" type="text" dir="ltr"></label>
+      <label class="row"><span>النوع الافتراضي</span>
+        <select id="s-kind"><option value="video">فيديو</option><option value="audio">موسيقى</option></select></label>
+      <label class="row"><span>جودة الفيديو الافتراضية</span>
+        <select id="s-height"><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>2160</option></select></label>
+      <label class="row"><span>صيغة الصوت الافتراضية</span>
+        <select id="s-audio"><option value="m4a">M4A (سريع)</option><option value="mp3:128">MP3 128K</option><option value="mp3:192">MP3 192K</option><option value="mp3:320">MP3 320K</option></select></label>
+      <label class="row"><span>تنزيلات متوازية</span>
+        <select id="s-par"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+    </div>
+    <button id="s-save" class="btn wide">حفظ الإعدادات</button>
+
+    <h3 class="sec">المحرك</h3>
+    <div class="card list">
+      <div class="row"><span>إصدار yt-dlp</span><b id="st-engine" dir="ltr">…</b></div>
+      <div class="row"><span>ffmpeg (للدمج وMP3)</span><b id="st-ffmpeg">…</b></div>
+    </div>
+    <button id="s-update" class="btn ghost wide">تحديث المحرك (يصلح أعطال المواقع)</button>
+    <p class="hint">نزّل فقط المحتوى الذي تملكه أو الذي يسمح لك صاحبه بتنزيله، والتزم بشروط كل موقع وقوانين بلدك.</p>
+  </section>
+</div>
+
+<!-- شريط التنقل -->
+<nav id="tabbar">
+  <button data-view="home" class="active"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><em>تنزيل</em></button>
+  <button data-view="library"><span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg><i id="badge" hidden>0</i></span><em>تشغيل</em></button>
+  <button data-view="settings"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span><em>الإعدادات</em></button>
+</nav>
+
+<!-- ورقة اختيار الصيغة -->
+<div id="sheet-bg" hidden></div>
+<div id="sheet" hidden role="dialog" aria-modal="true" aria-label="تنزيل">
+  <div class="grip"></div>
+  <div id="sheet-body"></div>
+</div>
+
+<!-- المشغّل -->
+<div id="player" hidden>
+  <div class="player-bar"><button id="player-x" class="icon-btn" aria-label="إغلاق">✕</button><span id="player-title"></span></div>
+  <div id="player-box"></div>
+</div>
+
+<div id="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
