@@ -1,0 +1,35 @@
+package com.nn7.grabit
+
+import android.content.Context
+import org.json.JSONObject
+
+/** نفس مفاتيح إعدادات الخادم في Python حتى تعمل الواجهة دون تعديل. */
+object Prefs {
+    private val sp by lazy { App.instance.getSharedPreferences("grabit", Context.MODE_PRIVATE) }
+    const val DIR = "Download/Grabit"
+
+    var defaultKind: String
+        get() = sp.getString("default_kind", "video")!!
+        set(v) = sp.edit().putString("default_kind", v).apply()
+    var videoHeight: Int
+        get() = sp.getInt("video_height", 720)
+        set(v) = sp.edit().putInt("video_height", v).apply()
+    var audioFormat: String
+        get() = sp.getString("audio_format", "mp3:192")!!
+        set(v) = sp.edit().putString("audio_format", v).apply()
+    var maxParallel: Int
+        get() = sp.getInt("max_parallel", 2)
+        set(v) = sp.edit().putInt("max_parallel", v).apply()
+
+    fun toJson(): JSONObject = JSONObject().put("download_dir", DIR).put("default_kind", defaultKind)
+        .put("video_height", videoHeight).put("audio_format", audioFormat).put("max_parallel", maxParallel)
+
+    fun update(b: JSONObject) {
+        if (b.optString("default_kind") in setOf("video", "audio")) defaultKind = b.getString("default_kind")
+        val h = b.optInt("video_height", -1)
+        if (h in 144..4320) videoHeight = h
+        if (b.optString("audio_format") in setOf("m4a", "mp3:128", "mp3:192", "mp3:320")) audioFormat = b.getString("audio_format")
+        val p = b.optInt("max_parallel", -1)
+        if (p in 1..5) maxParallel = p
+    }
+}

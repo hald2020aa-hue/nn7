@@ -1,0 +1,280 @@
+package com.nn7.grabit
+
+import android.content.Context
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.math.abs
+
+/** خطأ يُعرض للمستخدم كما هو. */
+class UserError(message: String, val code: Int = 422) : Exception(message)
+
+/**
+ * غلاف yt-dlp/ffmpeg. نتعمّد استخدام الواجهة الأضيق (execute + JSON الخام) ونحلّل
+ * مخرجات yt-dlp بأنفسنا، كي لا نرتبط بنماذج المكتبة الداخلية.
+ */
+object Engine {
+    private val ready = CountDownLatch(1)
+    @Volatile private var initError: String? = null
+    private val infoCache = HashMap<String, Pair<Long, JSONObject>>()
+
+    fun start(ctx: Context) {
+        thread(name = "engine-init", isDaemon = true) {
+            try {
+                YoutubeDL.getInstance().init(ctx)
+                FFmpeg.getInstance().init(ctx)
+            } catch (e: Exception) {
+                initError = e.message ?: e.toString()
+            } finally {
+                ready.countDown()
+            }
+        }
+    }
+
+    val isReady: Boolean get() = ready.count == 0L && initError == null
+    val error: String? get() = initError
+
+    fun await() {
+        if (!ready.await(180, TimeUnit.SECONDS)) throw UserError("المحرك ما زال قيد التهيئة، أعد المحاولة بعد لحظات", 503)
+        initError?.let { throw UserError("تعذّرت تهيئة المحرك: $it", 500) }
+    }
+
+    // ───────── مساعدات JSON ─────────
+    private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).takeIf { it.isNotEmpty() }
+    private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else optDouble(k).takeIf { !it.isNaN() }
+    private fun JSONObject.hasCodec(k: String): Boolean = str(k).let { it != null && it != "none" }
+
+    private fun fsize(f: JSONObject, dur: Double): Long {
+        (f.num("filesize") ?: f.num("filesize_approx"))?.let { if (it > 0) return it.toLong() }
+        val tbr = f.num("tbr")
+        return if (tbr != null && dur > 0) (tbr * 1000 / 8 * dur).toLong() else 0L
+    }
+
+    fun friendlyError(e: Throwable): String {
+        val msg = (e.message ?: e.toString()).replace(Regex("\u001B\\[[0-9;]*m"), "").replace(Regex("^ERROR:\\s*"), "").trim()
+        val low = msg.lowercase()
+        return when {
+            "unsupported url" in low -> "هذا الرابط غير مدعوم أو لا يحتوي على وسائط قابلة للتنزيل"
+            "sign in" in low || "login" in low || "private" in low -> "المحتوى خاص أو يتطلب تسجيل الدخول"
+            "drm" in low -> "المحتوى محمي بتقنية DRM ولا يمكن تنزيله"
+            "unable to download" in low || "urlopen error" in low || "timed out" in low || "name resolution" in low ->
+                "تعذّر الاتصال بالموقع، تحقق من الإنترنت ثم أعد المحاولة"
+            else -> msg.take(300).ifEmpty { "حدث خطأ غير معروف" }
+        }
+    }
+
+    private fun runJson(url: String, vararg extra: String): JSONObject {
+        await()
+        val req = YoutubeDLRequest(url)
+        req.addOption("--dump-single-json")
+        req.addOption("--no-warnings")
+        req.addOption("--no-playlist")
+        req.addOption("--socket-timeout", "20")
+        req.addOption("--retries", "3")
+        for (x in extra) req.addOption(x)
+        val out = try {
+            YoutubeDL.getInstance().execute(req).out
+        } catch (e: Exception) {
+            throw UserError(friendlyError(e))
+        }
+        val i = out.indexOf('{')
+        if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
+        return JSONObject(out.substring(i))
+    }
+
+    // ───────── معلومات الرابط ─────────
+    fun thumb(info: JSONObject): String {
+        info.str("thumbnail")?.let { return it }
+        info.optJSONArray("thumbnails")?.let { a ->
+            for (i in a.length() - 1 downTo 0) a.optJSONObject(i)?.str("url")?.let { return it }
+        }
+        val id = info.str("id")
+        if (id != null && (info.str("extractor_key") ?: "").lowercase().contains("youtube")) return "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+        return ""
+    }
+
+    private fun videoLabel(h: Int) = when {
+        h <= 360 -> "سريع (${h}p)"
+        h <= 480 -> "متوسطة (${h}p)"
+        h <= 720 -> "جودة عالية (${h}p)"
+        h <= 1080 -> "جودة كاملة HD (${h}p)"
+        else -> "جودة فائقة (${h}p)"
+    }
+
+    private fun opt(id: String, kind: String, label: String, note: String, size: Long, primary: Boolean, merge: Boolean = false) =
+        JSONObject().put("id", id).put("kind", kind).put("label", label).put("note", note)
+            .put("size", size).put("primary", primary).put("merge", merge)
+
+    fun buildOptions(info: JSONObject): JSONArray {
+        val fmts = info.optJSONArray("formats") ?: JSONArray()
+        val dur = info.num("duration") ?: 0.0
+        val list = (0 until fmts.length()).mapNotNull { fmts.optJSONObject(it) }
+
+        val audioOnly = list.filter { !it.hasCodec("vcodec") && it.hasCodec("acodec") }
+        val bestAudio = audioOnly.maxByOrNull { it.num("abr") ?: it.num("tbr") ?: 0.0 }
+        val bestAudioSize = bestAudio?.let { fsize(it, dur) } ?: 0L
+        val m4a = audioOnly.filter { it.str("ext") == "m4a" }
+        val m4aSize = m4a.maxByOrNull { it.num("abr") ?: 0.0 }?.let { fsize(it, dur) } ?: bestAudioSize
+
+        val out = JSONArray()
+        out.put(opt("a:m4a", "audio", "سريع (M4A)", "الأفضل للتشغيل على الهاتف", m4aSize, true))
+        for ((br, label, note, primary) in listOf(
+            Quad(128, "MP3 (128K)", "يدعم سماعات Bluetooth والهواتف", false),
+            Quad(192, "MP3 كلاسيكي (192K)", "جودة ممتازة وحجم معقول", true),
+            Quad(320, "MP3 (320K)", "أعلى جودة، حجم أكبر", false),
+        )) {
+            out.put(opt("a:mp3:$br", "audio", label, note, if (dur > 0) (br * 1000L / 8 * dur).toLong() else 0L, primary))
+        }
+
+        // الحجم والدمج لكل ارتفاع: نأخذ أكبر صيغة، وتُضاف حصة الصوت إن كانت الصيغة بلا صوت
+        val sizeByH = HashMap<Int, Long>()
+        val needsMerge = HashMap<Int, Boolean>()
+        for (f in list) {
+            val h = f.num("height")?.toInt() ?: continue
+            if (!f.hasCodec("vcodec")) continue
+            var size = fsize(f, dur)
+            val videoOnly = !f.hasCodec("acodec")
+            if (videoOnly) size += m4aSize
+            if (size >= (sizeByH[h] ?: -1L)) {
+                sizeByH[h] = size
+                needsMerge[h] = videoOnly
+            }
+        }
+        val heights = sizeByH.keys.filter { it >= 144 }.sorted()
+        if (heights.isNotEmpty()) {
+            val primary = setOf(360, 720).map { t -> heights.minByOrNull { abs(it - t) }!! }.toSet()
+            for (h in heights) out.put(opt("v:$h", "video", videoLabel(h), "", sizeByH[h] ?: 0L, h in primary, needsMerge[h] ?: true))
+        } else if (list.isNotEmpty()) {
+            out.put(opt("v:best", "video", "أفضل جودة متاحة", "", 0L, true, true))
+        }
+        return out
+    }
+
+    private data class Quad(val a: Int, val b: String, val c: String, val d: Boolean)
+
+    fun summarize(info: JSONObject, url: String): JSONObject {
+        val o = JSONObject()
+        o.put("url", url)
+        o.put("title", info.str("title") ?: "بدون عنوان")
+        o.put("thumbnail", thumb(info))
+        o.put("duration", info.num("duration") ?: JSONObject.NULL)
+        o.put("uploader", info.str("uploader") ?: info.str("channel") ?: "")
+        o.put("site", info.str("extractor_key") ?: info.str("extractor") ?: "")
+        o.put("id", info.str("id") ?: "")
+        o.put("options", buildOptions(info))
+        return o
+    }
+
+    fun info(url: String): JSONObject {
+        synchronized(infoCache) {
+            infoCache[url]?.let { if (System.currentTimeMillis() - it.first < 600_000) return it.second }
+        }
+        var raw = runJson(url, "--playlist-items", "1")
+        raw.optJSONArray("entries")?.let { e ->
+            raw = (0 until e.length()).mapNotNull { e.optJSONObject(it) }.firstOrNull() ?: raw
+        }
+        val data = summarize(raw, url)
+        synchronized(infoCache) {
+            infoCache[url] = System.currentTimeMillis() to data
+            if (infoCache.size > 200) infoCache.remove(infoCache.keys.first())
+        }
+        return data
+    }
+
+    fun cachedInfo(url: String): JSONObject? = synchronized(infoCache) { infoCache[url]?.second }
+
+    // ───────── البحث ─────────
+    fun search(q: String, source: String): JSONArray {
+        val prefix = when (source) { "youtube" -> "ytsearch"; "soundcloud" -> "scsearch"; else -> throw UserError("مصدر بحث غير مدعوم", 400) }
+        val raw = runJson("${prefix}12:$q", "--flat-playlist")
+        val entries = raw.optJSONArray("entries") ?: JSONArray()
+        val out = JSONArray()
+        for (i in 0 until entries.length()) {
+            val e = entries.optJSONObject(i) ?: continue
+            var url = e.str("webpage_url") ?: e.str("url") ?: ""
+            if (!url.startsWith("http") && e.str("id") != null && source == "youtube") url = "https://www.youtube.com/watch?v=${e.str("id")}"
+            if (!url.startsWith("http")) continue
+            out.put(JSONObject().put("url", url).put("title", e.str("title") ?: "").put("thumbnail", thumb(e))
+                .put("duration", e.num("duration") ?: JSONObject.NULL).put("uploader", e.str("uploader") ?: e.str("channel") ?: ""))
+        }
+        return out
+    }
+
+    // ───────── التنزيل ─────────
+    private val optionRe = Regex("^(a:m4a|a:mp3:(128|192|320)|v:(\\d{3,4}|best))$")
+    fun validOption(o: String) = optionRe.matches(o)
+
+    private val speedRe = Regex("""at\s+([\d.]+)\s*([KMG]?)i?B/s""")
+    private fun parseSpeed(line: String): Long {
+        val m = speedRe.find(line) ?: return 0L
+        val v = m.groupValues[1].toDoubleOrNull() ?: return 0L
+        val mul = when (m.groupValues[2]) { "K" -> 1024.0; "M" -> 1048576.0; "G" -> 1073741824.0; else -> 1.0 }
+        return (v * mul).toLong()
+    }
+
+    /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. */
+    fun download(job: Job, tmp: File): File {
+        await()
+        tmp.deleteRecursively(); tmp.mkdirs()
+        val req = YoutubeDLRequest(job.url)
+        req.addOption("--no-playlist")
+        req.addOption("--no-warnings")
+        req.addOption("--newline")
+        req.addOption("--no-mtime")
+        req.addOption("--embed-metadata")
+        req.addOption("--concurrent-fragments", "4")
+        req.addOption("--socket-timeout", "20")
+        req.addOption("--retries", "3")
+        req.addOption("-o", File(tmp, "%(title).100B [%(id).20B].%(ext)s").absolutePath)
+
+        val p = job.option.split(":")
+        if (p[0] == "a") {
+            req.addOption("-f", if (p[1] == "m4a") "bestaudio[ext=m4a]/bestaudio/best" else "bestaudio/best")
+            req.addOption("-x")
+            req.addOption("--audio-format", p[1])
+            if (p[1] == "mp3") req.addOption("--audio-quality", "${p[2]}K")
+        } else {
+            val h = p[1]
+            req.addOption("-f", if (h == "best") "bv*+ba/b" else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b")
+            req.addOption("--merge-output-format", "mp4")
+        }
+
+        val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
+        var stream = 0
+        var lastPct = 0f
+        try {
+            YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
+                if (job.cancel) return@execute
+                // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
+                if (progress + 30f < lastPct && stream + 1 < expected) stream++
+                lastPct = progress
+                val overall = (stream + progress / 100f) / expected
+                job.progress = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
+                job.speed = parseSpeed(line)
+                job.eta = eta
+            }
+        } catch (e: Exception) {
+            if (job.cancel) throw CancelledException()
+            throw UserError(friendlyError(e))
+        }
+        if (job.cancel) throw CancelledException()
+
+        val ok = setOf("mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
+        return tmp.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() in ok && !Regex("""\.f\d+\.""").containsMatchIn(it.name) }
+            ?.maxByOrNull { it.length() }
+            ?: throw UserError("لم يُعثر على الملف الناتج")
+    }
+
+    fun cancel(jobId: String) {
+        try { YoutubeDL.getInstance().destroyProcessById(jobId) } catch (_: Exception) {}
+    }
+}
+
+class CancelledException : Exception("canceled")

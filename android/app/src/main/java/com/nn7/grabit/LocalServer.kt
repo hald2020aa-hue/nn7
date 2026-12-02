@@ -1,0 +1,189 @@
+package com.nn7.grabit
+
+import android.content.Context
+import fi.iki.elonen.NanoHTTPD
+import org.json.JSONObject
+import java.net.ServerSocket
+import java.net.URLDecoder
+import java.security.SecureRandom
+
+/**
+ * خادم HTTP محلي (127.0.0.1) يطابق مسارات server.py، فتعمل واجهة الويب نفسها داخل WebView.
+ * رمز عشوائي لكل تشغيل يمنع التطبيقات الأخرى على الهاتف من استعمال الخادم.
+ */
+class LocalServer(private val ctx: Context, port: Int, val token: String) : NanoHTTPD("127.0.0.1", port) {
+
+    private fun st(code: Int, desc: String) = object : Response.IStatus {
+        override fun getRequestStatus() = code
+        override fun getDescription() = "$code $desc"
+    }
+
+    private fun json(o: Any, status: Response.IStatus = Response.Status.OK): Response =
+        newFixedLengthResponse(status, "application/json; charset=utf-8", o.toString())
+
+    private fun err(msg: String, code: Int = 400): Response = json(JSONObject().put("error", msg), when (code) {
+        400 -> Response.Status.BAD_REQUEST
+        401 -> Response.Status.UNAUTHORIZED
+        404 -> Response.Status.NOT_FOUND
+        500 -> Response.Status.INTERNAL_ERROR
+        else -> st(code, "Error")
+    })
+
+    private fun cookieToken(session: IHTTPSession): String? =
+        session.headers["cookie"]?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("grabit_token=") }?.substringAfter("=")
+
+    private fun cleanUrl(raw: String?): String {
+        val u = (raw ?: "").trim()
+        if (!Regex("^https?://[^\\s/]+.*", RegexOption.IGNORE_CASE).matches(u)) throw UserError("الرابط غير صالح (يجب أن يبدأ بـ http أو https)", 400)
+        return u
+    }
+
+    private fun mimeOfAsset(n: String) = when (n.substringAfterLast('.', "").lowercase()) {
+        "html" -> "text/html; charset=utf-8"
+        "js" -> "application/javascript; charset=utf-8"
+        "css" -> "text/css; charset=utf-8"
+        "png" -> "image/png"
+        "svg" -> "image/svg+xml"
+        "webmanifest" -> "application/manifest+json"
+        else -> "application/octet-stream"
+    }
+
+    private fun asset(name: String): Response {
+        if (name.contains("..") || name.startsWith("/")) return err("غير موجود", 404)
+        return try {
+            val r = newChunkedResponse(Response.Status.OK, mimeOfAsset(name), ctx.assets.open(name))
+            r.addHeader("Cache-Control", "no-cache")
+            r
+        } catch (_: Exception) { err("غير موجود", 404) }
+    }
+
+    override fun serve(session: IHTTPSession): Response {
+        val uri = session.uri
+        val params = session.parameters
+        var setCookie = false
+        try {
+            if (params["token"]?.firstOrNull() == token) setCookie = true
+            else if ((uri.startsWith("/api/") || uri.startsWith("/files/")) && cookieToken(session) != token) return err("غير مصرّح", 401)
+
+            val resp = route(session, uri)
+            if (setCookie) resp.addHeader("Set-Cookie", "grabit_token=$token; Path=/; HttpOnly; SameSite=Lax")
+            resp.addHeader("X-Content-Type-Options", "nosniff")
+            return resp
+        } catch (e: UserError) {
+            return err(e.message ?: "خطأ", e.code)
+        } catch (e: Exception) {
+            return err(Engine.friendlyError(e), 500)
+        }
+    }
+
+    private fun body(session: IHTTPSession): JSONObject {
+        val m = HashMap<String, String>()
+        session.parseBody(m)
+        return try { JSONObject(m["postData"] ?: "{}") } catch (_: Exception) { JSONObject() }
+    }
+
+    private fun route(session: IHTTPSession, uri: String): Response {
+        val get = session.method == Method.GET
+        val post = session.method == Method.POST
+        val del = session.method == Method.DELETE
+        val q = session.parameters
+
+        // ── الواجهة ──
+        if (get && uri == "/") return asset("index.html")
+        if (get && uri.startsWith("/static/")) return asset(uri.removePrefix("/static/"))
+        if (get && uri == "/sw.js") return asset("sw.js")
+        if (get && uri == "/manifest.webmanifest") return asset("manifest.webmanifest")
+
+        // ── الحالة ──
+        if (get && uri == "/api/status") return json(JSONObject()
+            .put("engine", if (Engine.isReady) "yt-dlp (مضمَّن)" else JSONObject.NULL)
+            .put("engine_state", if (Engine.isReady) "ready" else Engine.error ?: "starting")
+            .put("ffmpeg", Engine.isReady).put("download_dir", Prefs.DIR).put("native", true))
+
+        // ── معلومات وبحث ──
+        if (get && uri == "/api/info") return json(Engine.info(cleanUrl(q["url"]?.firstOrNull())))
+        if (get && uri == "/api/search") {
+            val text = q["q"]?.firstOrNull()?.trim().orEmpty()
+            if (text.isEmpty()) return err("طلب بحث غير صالح")
+            return json(JSONObject().put("results", Engine.search(text, q["source"]?.firstOrNull() ?: "youtube")))
+        }
+
+        // ── التنزيل والمهام ──
+        if (post && uri == "/api/download") {
+            val b = body(session)
+            val url = cleanUrl(b.optString("url"))
+            val option = b.optString("option")
+            if (!Engine.validOption(option)) return err("خيار تنزيل غير صالح")
+            return json(JSONObject().put("id", Jobs.add(url, option).id), Response.Status.CREATED)
+        }
+        if (get && uri == "/api/jobs") return json(JSONObject().put("jobs", Jobs.list()))
+        Regex("^/api/jobs/([0-9a-f]+)(/cancel|/retry)?$").find(uri)?.let { m ->
+            val id = m.groupValues[1]
+            if (Jobs.get(id) == null) return err("غير موجود", 404)
+            when {
+                post && m.groupValues[2] == "/cancel" -> { Jobs.cancel(id); return json(JSONObject().put("ok", true)) }
+                post && m.groupValues[2] == "/retry" ->
+                    return if (Jobs.retry(id)) json(JSONObject().put("ok", true)) else err("لا يمكن إعادة هذه المهمة")
+                del && m.groupValues[2].isEmpty() ->
+                    return if (Jobs.remove(id)) json(JSONObject().put("ok", true)) else err("أوقف التنزيل أولًا")
+            }
+        }
+
+        // ── الملفات ──
+        if (get && uri == "/api/files") return json(JSONObject().put("files", Media.list(ctx)))
+        if (get && uri.startsWith("/files/")) return serveFile(session, uri.removePrefix("/files/"))
+        if (del && uri.startsWith("/api/files/")) {
+            val name = uri.removePrefix("/api/files/")
+            return if (Media.kindOf(name) != null && Media.delete(ctx, name)) json(JSONObject().put("ok", true)) else err("غير موجود", 404)
+        }
+
+        // ── الإعدادات والتحديث ──
+        if (get && uri == "/api/settings") return json(Prefs.toJson())
+        if (post && uri == "/api/settings") { Prefs.update(body(session)); Jobs.pump(); return json(Prefs.toJson()) }
+        if (post && uri == "/api/update-engine")
+            return json(JSONObject().put("message", "المحرك يتحدّث مع إصدارات التطبيق الجديدة (صفحة Releases على GitHub)"))
+
+        return err("غير موجود", 404)
+    }
+
+    private fun serveFile(session: IHTTPSession, rawName: String): Response {
+        val name = URLDecoder.decode(rawName.replace("+", "%2B"), "UTF-8")
+        if (name.contains('/') || Media.kindOf(name) == null) return err("غير موجود", 404)
+        val item = Media.find(ctx, name) ?: return err("غير موجود", 404)
+        val total = item.size
+        val mime = Media.mimeOf(name)
+        val range = session.headers["range"]
+        val m = range?.let { Regex("bytes=(\\d*)-(\\d*)").matchEntire(it.trim()) }
+        var resp: Response
+        if (m != null && total > 0) {
+            val a = m.groupValues[1].toLongOrNull()
+            val b = m.groupValues[2].toLongOrNull()
+            val start: Long
+            val end: Long
+            if (a == null) { start = maxOf(0L, total - (b ?: 0L)); end = total - 1 }   // bytes=-N
+            else { start = a; end = minOf(b ?: (total - 1), total - 1) }
+            if (start > end || start >= total) {
+                val bad = newFixedLengthResponse(st(416, "Range Not Satisfiable"), mime, "")
+                bad.addHeader("Content-Range", "bytes */$total")
+                return bad
+            }
+            resp = newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, Media.open(ctx, item, start), end - start + 1)
+            resp.addHeader("Content-Range", "bytes $start-$end/$total")
+        } else {
+            resp = newFixedLengthResponse(Response.Status.OK, mime, Media.open(ctx, item, 0), total)
+        }
+        resp.addHeader("Accept-Ranges", "bytes")
+        if (session.parameters["dl"]?.firstOrNull() == "1")
+            resp.addHeader("Content-Disposition", "attachment; filename*=UTF-8''" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20"))
+        return resp
+    }
+
+    companion object {
+        fun create(ctx: Context): LocalServer {
+            val port = ServerSocket(0).use { it.localPort }
+            val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
+            val token = android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+            return LocalServer(ctx, port, token)
+        }
+    }
+}

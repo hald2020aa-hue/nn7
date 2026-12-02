@@ -1,0 +1,107 @@
+package com.nn7.grabit
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+
+/** يعرض واجهة الويب (من assets عبر الخادم المحلي) ويجسر بينها وبين ميزات أندرويد. */
+class MainActivity : ComponentActivity() {
+    private lateinit var web: WebView
+    private var pageReady = false
+    private var pendingUrl: String? = null
+
+    private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringExtra("url")?.let { openInUi(it) }
+    }
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** الدوال المعروضة للواجهة. تُحمَّل فقط صفحاتنا المحلية داخل هذا الـ WebView. */
+    inner class Bridge {
+        @JavascriptInterface fun openBrowser(url: String) { runOnUiThread { launchBrowser(url) } }
+        @JavascriptInterface fun clipboard(): String = try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
+        } catch (_: Exception) { "" }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0E0E10"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            addJavascriptInterface(Bridge(), "GrabitNative")
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                    if (r.url.host == "127.0.0.1") return false
+                    if (r.url.scheme == "http" || r.url.scheme == "https") launchBrowser(r.url.toString())
+                    return true
+                }
+                override fun onPageFinished(v: WebView, url: String) {
+                    pageReady = true
+                    pendingUrl?.let { pendingUrl = null; openInUi(it) }
+                }
+            }
+        }
+        setContentView(web)
+
+        val s = App.instance.server
+        web.loadUrl("http://127.0.0.1:${s.listeningPort}/?token=${s.token}")
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web.evaluateJavascript("window.grabitBack && window.grabitBack()") { res ->
+                    if (res != "true") { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
+            }
+        })
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(i: Intent?) {
+        if (i?.action != Intent.ACTION_SEND) return
+        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        Regex("https?://[^\\s\"'<>]+").find(text)?.value?.let { openInUi(it) }
+    }
+
+    private fun launchBrowser(url: String) = browser.launch(Intent(this, BrowserActivity::class.java).putExtra("url", url))
+
+    /** يفتح نافذة اختيار الصيغة في الواجهة لهذا الرابط. */
+    private fun openInUi(url: String) {
+        if (!pageReady) { pendingUrl = url; return }
+        web.evaluateJavascript("window.grabitOpen(${JSONObject.quote(url)})", null)
+    }
+
+    override fun onDestroy() {
+        (web.parent as? android.view.ViewGroup)?.removeView(web)
+        web.destroy()
+        super.onDestroy()
+    }
+}

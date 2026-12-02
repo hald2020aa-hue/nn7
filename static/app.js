@@ -73,6 +73,7 @@ function toast(msg, action) {
 }
 
 /* ───────── الحالة ───────── */
+const NATIVE = typeof window.GrabitNative !== "undefined"; // داخل تطبيق أندرويد
 const S = { settings: null, source: "youtube", filter: "all", files: [], jobs: [], view: "home", lastClip: "" };
 try { S.source = localStorage.getItem("src") || "youtube"; S.lastSel = localStorage.getItem("sel") || ""; } catch { /* ok */ }
 
@@ -97,7 +98,8 @@ const SITES = [
   ["Pinterest", "https://www.pinterest.com", "#e60023", "P"], ["Bilibili", "https://www.bilibili.com", "#00a1d6", "B"],
 ];
 $("#shortcuts").append(...SITES.map(([n, u, c, l]) =>
-  el("a", { class: "site", href: u, target: "_blank", rel: "noopener noreferrer" },
+  el("a", { class: "site", href: u, target: "_blank", rel: "noopener noreferrer",
+    onclick: (e) => { if (NATIVE) { e.preventDefault(); window.GrabitNative.openBrowser(u); } } },
     el("b", { style: `background:${c};border:1px solid #333`, text: l }), el("span", { text: n }))));
 
 /* ───────── البحث / لصق الرابط ───────── */
@@ -138,7 +140,7 @@ $("#q").addEventListener("input", () => {
 });
 $("#paste-btn").addEventListener("click", async () => {
   try {
-    const t = await navigator.clipboard.readText();
+    const t = await readClip();
     if (t) { $("#q").value = t.trim(); $("#search-form").requestSubmit(); } else toast("الحافظة فارغة");
   } catch { toast("اسمح بالوصول للحافظة أو الصق الرابط يدويًا"); $("#q").focus(); }
 });
@@ -152,10 +154,11 @@ function thumbEl(url, dur, onclick) {
 }
 
 /* ───────── مراقبة الحافظة + المشاركة من تطبيقات أخرى ───────── */
+const readClip = async () => (NATIVE ? window.GrabitNative.clipboard() : navigator.clipboard.readText());
 async function checkClipboard() {
   if (document.hidden || S.view !== "home") return;
   try {
-    const u = extractUrl(await navigator.clipboard.readText());
+    const u = extractUrl(await readClip());
     if (u && u !== S.lastClip && !$("#sheet").offsetParent) {
       S.lastClip = u;
       $("#clip-url").textContent = u;
@@ -295,7 +298,7 @@ function renderFiles() {
       f.thumbnail ? null : svg(f.kind === "audio" ? ICON.music : ICON.video)),
     el("div", { class: "meta", onclick: () => play(f) }, el("div", { class: "t", text: f.title, dir: "auto" }),
       el("div", { class: "s", text: `${f.kind === "audio" ? "موسيقى" : "فيديو"} • ${fmtSize(f.size)}` })),
-    el("a", { class: "icon-btn", href: `/files/${encodeURIComponent(f.name)}?dl=1`, download: f.name, "aria-label": "حفظ" }, svg(ICON.save)),
+    NATIVE ? null : el("a", { class: "icon-btn", href: `/files/${encodeURIComponent(f.name)}?dl=1`, download: f.name, "aria-label": "حفظ" }, svg(ICON.save)),
     el("button", { class: "icon-btn", "aria-label": "حذف", onclick: async () => {
       if (!confirm("حذف هذا الملف نهائيًا؟")) return;
       try { await api(`/api/files/${encodeURIComponent(f.name)}`, { method: "DELETE" }); refreshLibrary(); } catch (e) { toast(e.message); }
@@ -353,6 +356,7 @@ async function loadSettingsView() {
     const [s, st] = await Promise.all([api("/api/settings"), api("/api/status")]);
     S.settings = s;
     $("#s-dir").value = s.download_dir;
+    $("#s-dir").disabled = NATIVE; // المجلد ثابت على أندرويد: التنزيلات/Grabit
     $("#s-kind").value = s.default_kind;
     $("#s-height").value = String(s.video_height);
     $("#s-audio").value = s.audio_format;
@@ -364,7 +368,7 @@ async function loadSettingsView() {
 $("#s-save").onclick = async () => {
   try {
     S.settings = await api("/api/settings", { method: "POST", body: {
-      download_dir: $("#s-dir").value, default_kind: $("#s-kind").value, video_height: +$("#s-height").value,
+      ...(NATIVE ? {} : { download_dir: $("#s-dir").value }), default_kind: $("#s-kind").value, video_height: +$("#s-height").value,
       audio_format: $("#s-audio").value, max_parallel: +$("#s-par").value } });
     S.lastSel = ""; try { localStorage.removeItem("sel"); } catch { /* ok */ }
     toast("تم الحفظ ✓");
@@ -377,6 +381,18 @@ $("#s-update").onclick = async (e) => {
   b.disabled = false; b.textContent = "تحديث المحرك (يصلح أعطال المواقع)";
 };
 
+/* ───────── جسر أندرويد ───────── */
+window.grabitOpen = (url) => { closePlayer(); show("home"); $("#q").value = url; openSheet(url); };
+window.grabitBack = () => {                       // true = استهلكت الواجهة زر الرجوع
+  if (!$("#player").hidden) { closePlayer(); return true; }
+  if (!$("#sheet").hidden) { closeSheet(); return true; }
+  if (S.view !== "home") { show("home"); return true; }
+  if ($("#results").childElementCount || $("#q").value) {
+    $("#q").value = ""; $("#results").replaceChildren(); $("#shortcuts-wrap").hidden = false; return true;
+  }
+  return false;
+};
+
 /* ───────── البدء ───────── */
 (async function init() {
   try { S.settings = await api("/api/settings"); } catch { /* ok */ }
@@ -385,5 +401,5 @@ $("#s-update").onclick = async (e) => {
   if (p.has("token") || shared) history.replaceState(null, "", "/");
   poll();
   if (shared) { $("#q").value = shared; openSheet(shared); } else checkClipboard();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (!NATIVE && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 })();
