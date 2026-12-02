@@ -77,7 +77,7 @@ class BrowserActivity : ComponentActivity() {
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(v: WebView, p: Int) {
-                    loadBar.loadBar = p
+                    loadBar.progress = p
                     loadBar.visibility = if (p in 1..99) View.VISIBLE else View.GONE
                 }
             }
