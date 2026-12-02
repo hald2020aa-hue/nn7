@@ -3,113 +3,202 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0e0e10">
-<title>Grabit — تنزيل الفيديو والصوت</title>
+<meta name="theme-color" content="#050507">
+<title>صاروخ SSS — SSS ROCKET</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+
+<!-- ═════ مكتبة الأيقونات ═════ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-rocket" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff4d6d"/><stop offset=".5" stop-color="#ff1744"/><stop offset="1" stop-color="#a020f0"/></linearGradient>
+    <linearGradient id="g-fin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff1744"/><stop offset="1" stop-color="#7a14c4"/></linearGradient>
+    <linearGradient id="g-flame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5a7a"/><stop offset=".55" stop-color="#d51cff"/><stop offset="1" stop-color="#b026ff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <symbol id="i-rocket" viewBox="0 0 512 512">
+    <g transform="rotate(45 256 256)">
+      <path d="M238 352 L256 462 L274 352Z" fill="url(#g-flame)"/>
+      <path d="M214 270 L170 332 L170 366 L222 330Z" fill="url(#g-fin)"/>
+      <path d="M298 270 L342 332 L342 366 L290 330Z" fill="url(#g-fin)"/>
+      <path d="M256 60 C298 98 316 160 308 246 L296 340 L216 340 L204 246 C196 160 214 98 256 60Z" fill="url(#g-rocket)"/>
+      <path d="M256 60 C226 100 214 160 220 240 L228 340 L216 340 L204 246 C196 160 214 98 256 60Z" fill="#fff" fill-opacity=".18"/>
+      <circle cx="256" cy="178" r="30" fill="#0a0710"/><circle cx="256" cy="178" r="22" fill="#2a1240"/><circle cx="249" cy="171" r="7" fill="#fff" fill-opacity=".7"/>
+    </g>
+  </symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3m0 12.4v3M2.8 12h3m12.4 0h3M5.5 5.5l2.1 2.1m8.8 8.8 2.1 2.1m0-13-2.1 2.1m-8.8 8.8-2.1 2.1"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v6m4-6v6"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-hd" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 9v6m0-3h3m0-3v6M14 9v6h1.6a3 3 0 0 0 0-6z"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 14 4-5"/><circle cx="12" cy="14.5" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-check-c" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m7.8 12.4 3 3 5.4-6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5M12 7.6v.1"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.2M4 4v3.5h3.5M4 13a8 8 0 0 0 14.5 4.2M20 20v-3.5h-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.8v14.4a.8.8 0 0 0 1.2.7l11.4-7.2a.8.8 0 0 0 0-1.4L8.2 4.1a.8.8 0 0 0-1.2.7z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21c4 0 6.5-2.6 6.5-6 0-2.6-1.5-4.4-3-6-.6 1.3-1.4 2-2.4 2.4.4-3-1-6.3-3.6-8.4.2 3-1.6 4.6-3 6.6C5.4 11.4 5.5 13 5.5 15c0 3.4 2.5 6 6.5 6z"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+</svg>
+
+<!-- خلفية: موجات نيون ناعمة -->
+<div class="bg-fx" aria-hidden="true">
+  <svg class="wave w1" viewBox="0 0 400 300" preserveAspectRatio="none"><defs><linearGradient id="wa" x1="0" x2="1"><stop offset="0" stop-color="#ff1744" stop-opacity=".0"/><stop offset=".4" stop-color="#ff1744" stop-opacity=".9"/><stop offset="1" stop-color="#a020f0" stop-opacity=".0"/></linearGradient></defs><path d="M-20 40 C80 20 150 120 420 70" stroke="url(#wa)"/><path d="M-20 70 C90 40 170 150 420 100" stroke="url(#wa)" opacity=".5"/></svg>
+  <svg class="wave w2" viewBox="0 0 400 300" preserveAspectRatio="none"><defs><linearGradient id="wb" x1="0" x2="1"><stop offset="0" stop-color="#a020f0" stop-opacity=".0"/><stop offset=".5" stop-color="#b026ff" stop-opacity=".85"/><stop offset="1" stop-color="#ff1744" stop-opacity=".0"/></linearGradient></defs><path d="M-20 230 C120 160 260 290 420 180" stroke="url(#wb)"/><path d="M-20 260 C130 190 270 310 420 215" stroke="url(#wb)" opacity=".5"/></svg>
+</div>
+
+<!-- شاشة البداية -->
+<div id="splash" aria-hidden="true">
+  <svg class="rk"><use href="#i-rocket"/></svg>
+  <div class="sp-name"><b>SSS</b> ROCKET</div>
+  <div class="sp-sub">صاروخ SSS</div>
+  <div class="sp-bar"><i></i></div>
+</div>
+
 <div id="app">
+  <!-- شعار التطبيق (ظاهر في كل الشاشات) -->
+  <header class="brand">
+    <span class="tile"><svg><use href="#i-rocket"/></svg></span>
+    <span class="wordmark"><b>SSS</b> ROCKET</span>
+  </header>
+
   <!-- ═════ الرئيسية ═════ -->
   <section id="view-home" class="view active">
-    <div class="home-top">
-      <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#f6b900"/><path d="M32 14v22m0 0-10-10m10 10 10-10M18 46h28" fill="none" stroke="#1a1400" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Grabit</span></div>
-      <p class="tagline">حمّل الفيديو والموسيقى من أي موقع</p>
-      <form id="search-form" class="searchbar" autocomplete="off">
-        <button class="go" type="submit" aria-label="بحث"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
-        <input id="q" type="search" inputmode="url" enterkeyhint="search" placeholder="ابحث أو الصق رابط الفيديو" dir="auto">
-        <button id="paste-btn" class="ghost" type="button" aria-label="لصق"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V4h6v1M9 11h6M9 15h4"/></svg></button>
-      </form>
-      <div class="chips" id="source-chips" role="tablist">
-        <button class="chip active" data-src="youtube">YouTube</button>
-        <button class="chip" data-src="soundcloud">SoundCloud</button>
-      </div>
+    <p class="tagline">صاروخ SSS — حمّل الفيديو والموسيقى من أي موقع</p>
+    <form id="search-form" class="searchbar gb" autocomplete="off">
+      <button class="go" type="submit" aria-label="بحث"><svg class="ic"><use href="#i-search"/></svg></button>
+      <input id="q" type="search" inputmode="url" enterkeyhint="search" placeholder="ابحث أو الصق رابط الفيديو" dir="auto">
+      <span class="sep"></span>
+      <button id="paste-btn" class="ghost" type="button" aria-label="لصق"><svg class="ic"><use href="#i-clipboard"/></svg></button>
+    </form>
+    <div class="chips src" id="source-chips" role="tablist">
+      <button class="chip active" data-src="youtube"><svg class="ic"><use href="#i-video"/></svg>YouTube</button>
+      <button class="chip" data-src="soundcloud"><svg class="ic"><use href="#i-music"/></svg>SoundCloud</button>
     </div>
-    <div id="clip-banner" class="banner" hidden>
+    <div id="clip-banner" class="banner gb" hidden>
       <div><b>رابط منسوخ</b><span id="clip-url" dir="ltr"></span></div>
       <button id="clip-go" class="btn small">تنزيل</button>
-      <button id="clip-x" class="icon-btn" aria-label="إخفاء">✕</button>
+      <button id="clip-x" class="icon-btn" aria-label="إخفاء"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
-    <div id="app-update" class="banner" hidden>
-      <div><b>إصدار جديد من Grabit</b><span>نزّله ثم ثبّته فوق القديم</span></div>
+    <div id="app-update" class="banner gb" hidden>
+      <div><b>إصدار جديد من صاروخ SSS</b><span>نزّله ثم ثبّته فوق القديم — بياناتك تبقى</span></div>
       <button id="app-update-go" class="btn small">تحديث</button>
     </div>
     <div id="results"></div>
     <div id="shortcuts-wrap">
-      <h3 class="sec">مواقع شائعة</h3>
-      <div id="shortcuts" class="grid"></div>
-      <p class="hint">افتح أي موقع، انسخ رابط الفيديو، ثم ارجع هنا — أو استخدم «مشاركة» ← Grabit من أي تطبيق بعد تثبيته على الشاشة الرئيسية.</p>
+      <div class="panel gb">
+        <h3 class="panel-title"><span>مواقع شائعة</span><svg class="ic"><use href="#i-flame"/></svg></h3>
+        <div id="shortcuts" class="grid"></div>
+      </div>
+      <div class="note gb"><svg class="ic"><use href="#i-info"/></svg><p>افتح أي موقع، انسخ رابط الفيديو، ثم ارجع هنا — أو استخدم «مشاركة» ← <b>صاروخ SSS</b> من أي تطبيق بعد تثبيته على الشاشة الرئيسية.</p></div>
     </div>
   </section>
 
   <!-- ═════ التنزيلات / التشغيل ═════ -->
   <section id="view-library" class="view">
-    <header class="page-head"><h1>التنزيلات</h1></header>
+    <header class="page-head"><span class="bar-accent"></span><div><h1>التنزيلات</h1><p>إدارة وتنزيل الوسائط الخاصة بك</p></div></header>
     <div id="active-jobs"></div>
     <div class="chips" id="lib-filter">
-      <button class="chip active" data-f="all">الكل</button>
-      <button class="chip" data-f="video">فيديو</button>
-      <button class="chip" data-f="audio">موسيقى</button>
+      <button class="chip active" data-f="all"><svg class="ic"><use href="#i-layers"/></svg>الكل</button>
+      <button class="chip" data-f="video"><svg class="ic"><use href="#i-video"/></svg>فيديو</button>
+      <button class="chip" data-f="audio"><svg class="ic"><use href="#i-music"/></svg>موسيقى</button>
     </div>
     <div id="files"></div>
   </section>
 
   <!-- ═════ الإعدادات ═════ -->
   <section id="view-settings" class="view">
-    <header class="page-head"><h1>الإعدادات</h1></header>
-    <h3 class="sec">المظهر</h3>
-    <div class="themes" id="themes">
-      <button class="theme-btn" data-t="neon" aria-pressed="false" style="--p-bg:#050305;--p-card:#1a0d13;--p-ac:linear-gradient(135deg,#ff2a55,#ff6a3d);--p-glow:rgba(255,42,85,.8);--p-fx:radial-gradient(90% 40% at 50% 0%,rgba(255,42,85,.35),transparent 70%)"><span class="sw"><i></i><u></u></span>أحمر نيون</button>
-      <button class="theme-btn" data-t="amoled" aria-pressed="false" style="--p-bg:#000;--p-card:#161616;--p-ac:#fff"><span class="sw"><i></i><u></u></span>أسود كامل</button>
-      <button class="theme-btn" data-t="classic" aria-pressed="false" style="--p-bg:#0e0e10;--p-card:#202025;--p-ac:#f6b900"><span class="sw"><i></i><u></u></span>أسود وأصفر</button>
+    <header class="page-head"><span class="gear-tile"><svg class="ic"><use href="#i-gear"/></svg></span><div><h1>الإعدادات</h1><p>تخصيص خيارات التنزيل والتشغيل</p></div></header>
+
+    <div class="panel gb">
+      <h3 class="panel-title tab"><span>المظهر</span><svg class="ic"><use href="#i-bolt"/></svg></h3>
+      <div class="themes" id="themes">
+        <button class="theme-btn" data-t="neon" aria-pressed="false" style="--p-bg:#050507;--p-card:#1a0d1f;--p-ac:linear-gradient(135deg,#ff1744,#b026ff);--p-glow:rgba(255,23,68,.7);--p-fx:radial-gradient(90% 40% at 50% 0%,rgba(176,38,255,.35),transparent 70%)"><span class="sw"><i></i><u></u></span>SSS نيون</button>
+        <button class="theme-btn" data-t="amoled" aria-pressed="false" style="--p-bg:#000;--p-card:#161616;--p-ac:#fff"><span class="sw"><i></i><u></u></span>أسود كامل</button>
+        <button class="theme-btn" data-t="classic" aria-pressed="false" style="--p-bg:#0e0e10;--p-card:#202025;--p-ac:#f6b900"><span class="sw"><i></i><u></u></span>كلاسيكي</button>
+      </div>
     </div>
 
-    <div class="native-only" hidden>
-      <h3 class="sec">التنزيل من خارج التطبيق</h3>
+    <div class="panel gb native-only" hidden>
+      <h3 class="panel-title tab"><span>التنزيل من خارج التطبيق</span><svg class="ic"><use href="#i-share"/></svg></h3>
       <ul class="guide">
-        <li><b>مشاركة:</b> في أي تطبيق (يوتيوب، فيسبوك…) اضغط «مشاركة» ثم اختر <b>Grabit</b> — تظهر نافذة التنزيل فوق التطبيق دون فتح Grabit.</li>
-        <li><b>تحديد نص:</b> حدّد رابطًا في أي مكان واختر <b>Grabit</b> من قائمة التحديد.</li>
-        <li><b>الرابط المنسوخ:</b> انسخ الرابط ثم اضغط مطوّلًا على أيقونة Grabit واختر <b>تنزيل الرابط المنسوخ</b>.</li>
-        <li><b>الإعدادات السريعة:</b> أضف بلاطة <b>تنزيل الرابط</b> إلى لوحة الإعدادات السريعة (قلم التعديل) لتنزيل ما نسخته بضغطة واحدة.</li>
+        <li><b>مشاركة:</b> في أي تطبيق (يوتيوب، فيسبوك…) اضغط «مشاركة» ثم اختر <b>صاروخ SSS</b> — تظهر نافذة التنزيل فوق التطبيق دون فتحه.</li>
+        <li><b>تحديد نص:</b> حدّد رابطًا في أي مكان واختر <b>صاروخ SSS</b> من قائمة التحديد.</li>
+        <li><b>الرابط المنسوخ:</b> انسخ الرابط ثم اضغط مطوّلًا على أيقونة التطبيق واختر <b>تنزيل الرابط المنسوخ</b>.</li>
+        <li><b>الإعدادات السريعة:</b> أضف بلاطة <b>تنزيل الرابط</b> إلى لوحة الإعدادات السريعة لتنزيل ما نسخته بضغطة واحدة.</li>
       </ul>
     </div>
 
-    <h3 class="sec">التنزيل</h3>
-    <div class="card list">
-      <label class="row"><span>مجلد التنزيل</span><input id="s-dir" type="text" dir="ltr"></label>
-      <label class="row"><span>النوع الافتراضي</span>
-        <select id="s-kind"><option value="video">فيديو</option><option value="audio">موسيقى</option></select></label>
-      <label class="row"><span>جودة الفيديو الافتراضية</span>
-        <select id="s-height"><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>2160</option></select></label>
-      <label class="row"><span>صيغة الصوت الافتراضية</span>
-        <select id="s-audio"><option value="m4a">M4A (سريع)</option><option value="mp3:128">MP3 128K</option><option value="mp3:192">MP3 192K</option><option value="mp3:320">MP3 320K</option></select></label>
-      <label class="row"><span>تنزيلات متوازية</span>
-        <select id="s-par"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
-      <label class="row native-only" hidden><span>التنزيل عبر Wi-Fi فقط</span>
-        <select id="s-wifi"><option value="0">لا</option><option value="1">نعم</option></select></label>
-      <label class="row native-only" hidden><span>حد السرعة</span>
-        <select id="s-limit"><option value="0">بلا حد</option><option value="500">500 KB/s</option><option value="1000">1 MB/s</option><option value="2000">2 MB/s</option><option value="5000">5 MB/s</option></select></label>
+    <div class="panel gb">
+      <h3 class="panel-title tab"><span>إعدادات التنزيل</span><svg class="ic"><use href="#i-dl"/></svg></h3>
+      <div class="list">
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-folder"/></svg></span><span class="rl">مجلد التنزيل</span><input id="s-dir" type="text" dir="ltr"></label>
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-video"/></svg></span><span class="rl">النوع الافتراضي</span>
+          <select id="s-kind"><option value="video">فيديو</option><option value="audio">موسيقى</option></select></label>
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-hd"/></svg></span><span class="rl">جودة الفيديو الافتراضية</span>
+          <select id="s-height"><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>2160</option></select></label>
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-music"/></svg></span><span class="rl">صيغة الصوت الافتراضية</span>
+          <select id="s-audio"><option value="m4a">M4A (سريع)</option><option value="mp3:128">MP3 128K</option><option value="mp3:192">MP3 192K</option><option value="mp3:320">MP3 320K</option></select></label>
+        <label class="row"><span class="ri"><svg class="ic"><use href="#i-layers"/></svg></span><span class="rl">تنزيلات متوازية</span>
+          <select id="s-par"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+        <label class="row native-only" hidden><span class="ri"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="rl">التنزيل عبر Wi-Fi فقط</span>
+          <select id="s-wifi"><option value="0">لا</option><option value="1">نعم</option></select></label>
+        <label class="row native-only" hidden><span class="ri"><svg class="ic"><use href="#i-gauge"/></svg></span><span class="rl">حد السرعة</span>
+          <select id="s-limit"><option value="0">بلا حد</option><option value="500">500 KB/s</option><option value="1000">1 MB/s</option><option value="2000">2 MB/s</option><option value="5000">5 MB/s</option></select></label>
+        <div class="row native-only" hidden><span class="ri"><svg class="ic"><use href="#i-bell"/></svg></span><span class="rl">الإشعارات</span><b id="st-notif" class="val">…</b><button id="s-notif" class="btn small ghost" type="button">تفعيل</button></div>
+      </div>
+      <button id="s-save" class="btn big wide"><span>حفظ الإعدادات</span><svg class="ic"><use href="#i-check-c"/></svg></button>
     </div>
-    <button id="s-save" class="btn wide">حفظ الإعدادات</button>
 
-    <h3 class="sec">المحرك</h3>
-    <div class="card list">
-      <div class="row"><span>إصدار yt-dlp</span><b id="st-engine" dir="ltr">…</b></div>
-      <div class="row"><span>ffmpeg (للدمج وMP3)</span><b id="st-ffmpeg">…</b></div>
+    <div class="panel gb">
+      <h3 class="panel-title tab"><span>المحرك</span><svg class="ic"><use href="#i-cube"/></svg></h3>
+      <div class="list">
+        <div class="row"><span class="ri"><svg class="ic"><use href="#i-chip"/></svg></span><span class="rl">إصدار yt-dlp</span><b id="st-engine" class="val" dir="ltr">…</b></div>
+        <div class="row"><span class="ri"><svg class="ic"><use href="#i-film"/></svg></span><span class="rl">ffmpeg (للدمج وMP3)</span><b id="st-ffmpeg" class="val">…</b></div>
+      </div>
+      <button id="s-update" class="btn ghost wide"><span>تحديث المحرك (يصلح أعطال المواقع)</span><svg class="ic"><use href="#i-refresh"/></svg></button>
+      <p id="upd-msg" class="hint err-text" hidden></p>
+      <p class="hint"><svg class="ic"><use href="#i-info"/></svg>نزّل فقط المحتوى الذي تملكه أو الذي يسمح لك صاحبه بتنزيله، والتزم بشروط كل موقع وقوانين بلدك.</p>
     </div>
-    <button id="s-update" class="btn ghost wide">تحديث المحرك (يصلح أعطال المواقع)</button>
-    <p id="upd-msg" class="hint err-text" hidden></p>
-    <p class="hint">نزّل فقط المحتوى الذي تملكه أو الذي يسمح لك صاحبه بتنزيله، والتزم بشروط كل موقع وقوانين بلدك.</p>
+
+    <div class="panel gb about">
+      <h3 class="panel-title tab"><span>حول التطبيق</span><svg class="ic"><use href="#i-info"/></svg></h3>
+      <div class="about-card">
+        <span class="tile big"><svg><use href="#i-rocket"/></svg></span>
+        <div><div class="an"><b>SSS</b> ROCKET — صاروخ SSS</div>
+          <div class="av">الإصدار <b id="ab-ver" dir="ltr">…</b> • المحرك <b id="ab-eng" dir="ltr">…</b></div>
+          <div class="av">تنزيل الفيديو والصوت بسرعة وبشكل أنيق</div></div>
+      </div>
+    </div>
   </section>
 </div>
 
 <!-- شريط التنقل -->
 <nav id="tabbar">
-  <button data-view="home" class="active"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><em>تنزيل</em></button>
-  <button data-view="library"><span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg><i id="badge" hidden>0</i></span><em>تشغيل</em></button>
-  <button data-view="settings"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span><em>الإعدادات</em></button>
+  <button data-view="home" class="active"><span class="ico"><svg class="ic"><use href="#i-search"/></svg></span><em>تنزيل</em></button>
+  <button data-view="library"><span class="ico"><svg class="ic"><use href="#i-video"/></svg><i id="badge" hidden>0</i></span><em>تشغيل</em></button>
+  <button data-view="settings"><span class="ico"><svg class="ic"><use href="#i-gear"/></svg></span><em>الإعدادات</em></button>
 </nav>
 
 <!-- ورقة اختيار الصيغة -->
@@ -121,7 +210,7 @@
 
 <!-- المشغّل -->
 <div id="player" hidden>
-  <div class="player-bar"><button id="player-x" class="icon-btn" aria-label="إغلاق">✕</button><span id="player-title"></span></div>
+  <div class="player-bar"><button id="player-x" class="icon-btn" aria-label="إغلاق"><svg class="ic"><use href="#i-x"/></svg></button><span id="player-title"></span></div>
   <div id="player-box"></div>
 </div>
 

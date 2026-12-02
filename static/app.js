@@ -1,5 +1,5 @@
 "use strict";
-/* Grabit — واجهة التطبيق. كل النصوص القادمة من الخادم/المواقع تُعرض بـ textContent فقط. */
+/* صاروخ SSS (SSS ROCKET) — واجهة التطبيق. كل النصوص القادمة من الخادم/المواقع تُعرض بـ textContent فقط. */
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -16,17 +16,11 @@ function el(tag, props = {}, ...kids) {
   for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(c));
   return n;
 }
-const svg = (d, extra = "") => {
+/** أيقونة من مكتبة الرموز في index.html (<symbol id="i-…">) */
+const ic = (name, cls = "ic") => {
   const t = document.createElement("template");
-  t.innerHTML = `<svg viewBox="0 0 24 24" ${extra}>${d}</svg>`;
+  t.innerHTML = `<svg class="${cls}"><use href="#i-${name}"/></svg>`;
   return t.content.firstChild;
-};
-const ICON = {
-  music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
-  video: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/>',
-  dl: '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/>',
-  trash: '<path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/>',
-  save: '<path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/>',
 };
 
 async function api(path, opts = {}) {
@@ -57,7 +51,7 @@ const fmtDur = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
 };
-const fmtEta = (s) => (s == null || s < 0 ? "" : s >= 60 ? Math.ceil(s / 60) + " د" : s + " ث");
+const fmtEta = (s) => (s == null || s < 0 ? "" : LTR(s >= 3600 ? Math.floor(s / 3600) + ":" + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + " س" : s >= 60 ? Math.ceil(s / 60) + " د" : s + " ث"));
 const fmtSpeed = (b) => (b ? LTR(fmtSize(b).replace(/[\u2066\u2069]/g, "") + "/s") : "");
 const extractUrl = (t) => (String(t || "").match(/https?:\/\/[^\s"'<>]+/i) || [null])[0];
 const isUrl = (t) => /^https?:\/\/\S+$/i.test(String(t).trim());
@@ -82,7 +76,7 @@ let toastTimer;
 function toast(msg, action) {
   const t = $("#toast");
   t.replaceChildren(msg);
-  if (action) t.append(" ", el("a", { href: "#", style: "color:#f6b900;font-weight:700", text: action.label, onclick: (e) => { e.preventDefault(); action.fn(); t.hidden = true; } }));
+  if (action) t.append(" ", el("a", { href: "#", text: action.label, onclick: (e) => { e.preventDefault(); action.fn(); t.hidden = true; } }));
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 3800);
@@ -94,7 +88,7 @@ const QUICK = NATIVE && new URLSearchParams(location.search).get("quick") === "1
 if (QUICK) document.documentElement.classList.add("quick");
 
 /* ───────── الثيمات ───────── */
-const THEME_BG = { neon: "#050305", amoled: "#000000", classic: "#0e0e10" };
+const THEME_BG = { neon: "#050507", amoled: "#000000", classic: "#0e0e10" };
 function applyTheme(t) {
   if (!THEME_BG[t]) t = "neon";
   document.documentElement.dataset.theme = t;
@@ -118,18 +112,38 @@ function show(view) {
 $$("#tabbar button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
 /* ───────── المواقع الشائعة ───────── */
+const GLYPH = {
+  YouTube: '<svg viewBox="0 0 24 24"><path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.200 5 12 5 12 5s-6.200 0-7.800.4a2.5 2.5 0 0 0-1.800 1.800C2 8.800 2 12 2 12s0 3.200.4 4.800a2.500 2.500 0 0 0 1.800 1.800C5.800 19 12 19 12 19s6.200 0 7.800-.4a2.500 2.500 0 0 0 1.800-1.800C22 15.200 22 12 22 12s0-3.200-.4-4.800zM10 15V9l5.200 3z"/></svg>',
+  Instagram: '<svg viewBox="0 0 24 24"><path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3zm5 3.500A4.500 4.500 0 1 1 7.500 12 4.500 4.500 0 0 1 12 7.500zm0 2A2.500 2.500 0 1 0 14.500 12 2.500 2.500 0 0 0 12 9.500zM17.500 5.800a1.200 1.200 0 1 1-1.200 1.200 1.200 1.200 0 0 1 1.200-1.200z"/></svg>',
+  TikTok: '<svg viewBox="0 0 24 24"><path d="M16.600 2h-3.200v13.200a2.800 2.800 0 1 1-2.800-2.800c.3 0 .6 0 .9.100V9.200a6 6 0 1 0 5.100 5.900V8.400a7.200 7.200 0 0 0 4.200 1.300V6.500a4.300 4.300 0 0 1-4.200-4.500z"/></svg>',
+  SoundCloud: '<svg viewBox="0 0 24 24"><path d="M2 14.500v3h1.500v-3zm2.800-1.500v4.500h1.500V13zm2.800-1.700v6.200h1.500v-6.200zm2.800-1.300v7.500H12V10zm2.500-.700c-.4 0-.9.100-1.300.300v7.900h8.200A3.300 3.300 0 0 0 22 14.200a3.300 3.300 0 0 0-3.300-3.300c-.4 0-.7.100-1 .200A5.400 5.400 0 0 0 12.900 9.300z"/></svg>',
+  Twitch: '<svg viewBox="0 0 24 24"><path d="M4 3 3 7v12h4v3h3l3-3h4l5-5V3zm15 10-3 3h-4.500l-2.500 2.500V16H6V5h13zm-3-5.500h-2v5h2zm-5 0H9v5h2z"/></svg>',
+};
 const SITES = [
-  ["YouTube", "https://www.youtube.com", "#e53935", "Y"], ["Facebook", "https://www.facebook.com", "#1877f2", "f"],
-  ["Instagram", "https://www.instagram.com", "#c13584", "I"], ["TikTok", "https://www.tiktok.com", "#222", "T"],
-  ["X", "https://x.com", "#111", "X"], ["SoundCloud", "https://soundcloud.com", "#f50", "S"],
-  ["Vimeo", "https://vimeo.com", "#1ab7ea", "V"], ["Dailymotion", "https://www.dailymotion.com", "#0066dc", "D"],
-  ["Twitch", "https://www.twitch.tv", "#9146ff", "t"], ["Reddit", "https://www.reddit.com", "#ff4500", "R"],
-  ["Pinterest", "https://www.pinterest.com", "#e60023", "P"], ["Bilibili", "https://www.bilibili.com", "#00a1d6", "B"],
+  ["YouTube", "https://www.youtube.com", "linear-gradient(145deg,#ff3d3d,#b80000)", "Y"],
+  ["Facebook", "https://www.facebook.com", "linear-gradient(145deg,#3b8bff,#0b4fc7)", "f"],
+  ["Instagram", "https://www.instagram.com", "linear-gradient(45deg,#fdc468,#e1306c 45%,#7a2cd0)", "I"],
+  ["TikTok", "https://www.tiktok.com", "linear-gradient(145deg,#2a2a2a,#000)", "T"],
+  ["X", "https://x.com", "linear-gradient(145deg,#2b2b2b,#050505)", "X"],
+  ["SoundCloud", "https://soundcloud.com", "linear-gradient(145deg,#ff8a00,#ff4400)", "S"],
+  ["Vimeo", "https://vimeo.com", "linear-gradient(145deg,#2bc4f2,#0c7fb0)", "V"],
+  ["Dailymotion", "https://www.dailymotion.com", "linear-gradient(145deg,#1a7dff,#0046a8)", "d"],
+  ["Twitch", "https://www.twitch.tv", "linear-gradient(145deg,#9d5cff,#5a1fd0)", "t"],
+  ["Reddit", "https://www.reddit.com", "linear-gradient(145deg,#ff6a2c,#d83a00)", "R"],
+  ["Pinterest", "https://www.pinterest.com", "linear-gradient(145deg,#ee2a43,#a50019)", "P"],
+  ["Bilibili", "https://www.bilibili.com", "linear-gradient(145deg,#27bbe8,#0584ad)", "B"],
 ];
-$("#shortcuts").append(...SITES.map(([n, u, c, l]) =>
-  el("a", { class: "site", href: u, target: "_blank", rel: "noopener noreferrer",
-    onclick: (e) => { if (NATIVE) { e.preventDefault(); window.GrabitNative.openBrowser(u); } } },
-    el("b", { style: `background:${c};border:1px solid #333`, text: l }), el("span", { text: n }))));
+function glyphEl(name, letter) {
+  const b = el("b");
+  if (GLYPH[name]) { const t = document.createElement("template"); t.innerHTML = GLYPH[name]; b.append(t.content.firstChild); }
+  else b.append(el("span", { text: letter }));
+  return b;
+}
+$("#shortcuts").append(...SITES.map(([n, u, bg, l]) => {
+  const b = glyphEl(n, l); b.style.background = bg;
+  return el("a", { class: "site", href: u, target: "_blank", rel: "noopener noreferrer",
+    onclick: (e) => { if (NATIVE) { e.preventDefault(); window.GrabitNative.openBrowser(u); } } }, b, el("span", { text: n }));
+}));
 
 /* ───────── البحث / لصق الرابط ───────── */
 $$("#source-chips .chip").forEach((c) => {
@@ -159,7 +173,7 @@ $("#search-form").addEventListener("submit", async (e) => {
       thumbEl(r.thumbnail, fmtDur(r.duration), () => openSheet(r.url, r)),
       el("div", { class: "meta", onclick: () => openSheet(r.url, r) },
         el("div", { class: "t", text: r.title, dir: "auto" }), el("div", { class: "s", text: r.uploader, dir: "auto" })),
-      el("button", { class: "icon-btn", "aria-label": "تنزيل", onclick: () => openSheet(r.url, r) }, svg(ICON.dl)))));
+      el("button", { class: "sq-btn", "aria-label": "تنزيل", onclick: () => openSheet(r.url, r) }, ic("dl")))));
   } catch (err) {
     box.replaceChildren(el("div", { class: "empty", text: err.message }));
   }
@@ -177,7 +191,7 @@ $("#paste-btn").addEventListener("click", async () => {
 function thumbEl(url, dur, onclick) {
   const t = el("div", { class: "thumb", onclick });
   if (url) t.style.backgroundImage = `url("${url.replace(/"/g, "%22")}")`;
-  else t.append(svg(ICON.video));
+  else t.append(ic("video"));
   if (dur) t.append(el("i", { text: dur }));
   return t;
 }
@@ -254,26 +268,26 @@ function renderSheet(info) {
   let sel = pickDefault(info.options);
   let expanded = false;
   const list = el("div");
-  const btn = el("button", { class: "btn", text: "تنزيل" });
+  const btn = el("button", { class: "btn big" }, el("span", { text: "تنزيل" }), ic("dl"));
 
   const row = (o) => el("button", { class: "opt", role: "radio", "aria-checked": String(o.id === sel),
     onclick: () => { sel = o.id; draw(); } },
     el("span", { class: "radio" }),
     el("span", { class: "lbl" }, el("b", { text: o.label }), o.note ? el("small", { text: o.note }) : null),
     o.size ? el("span", { class: "sz", text: "≈ " + fmtSize(o.size) }) : null,
-    svg(o.kind === "audio" ? ICON.music : ICON.video));
+    el("span", { class: "kind" }, ic(o.kind === "audio" ? "music" : "video")));
 
   function draw() {
     const shown = (o) => expanded || o.primary || o.id === sel;
     const out = [];
     for (const [kind, title] of [["audio", "الموسيقى"], ["video", "فيديو"]]) {
       const os = info.options.filter((o) => o.kind === kind && shown(o));
-      if (os.length) out.push(el("div", { class: "group", text: title }), ...os.map(row));
+      if (os.length) out.push(el("div", { class: "group" }, ic(kind === "audio" ? "music" : "video"), title), ...os.map(row));
     }
     const hidden = info.options.filter((o) => !shown(o)).length;
     if (hidden || expanded)
       out.push(el("button", { class: "more", onclick: () => { expanded = !expanded; draw(); } },
-        el("b", { text: expanded ? "عرض أقل" : "المزيد من التنسيقات", style: "font-weight:600" }),
+        ic("layers"), el("b", { text: expanded ? "عرض أقل" : "المزيد من التنسيقات" }),
         el("span", { text: expanded ? "▲" : `▼ ${hidden}` })));
     list.replaceChildren(...out);
   }
@@ -287,7 +301,7 @@ function renderSheet(info) {
       try { localStorage.setItem("sel", sel); } catch { /* ok */ }
       if (QUICK) {                         // نبقى في التطبيق المصدر: إشعار قصير ثم إغلاق النافذة
         sheetToken++; $("#sheet").hidden = $("#sheet-bg").hidden = true;
-        window.GrabitNative.toast("بدأ التنزيل ✓ — تابعه من إشعار Grabit");
+        window.GrabitNative.toast("بدأ التنزيل ✓ — تابعه من إشعار صاروخ SSS");
         setTimeout(() => window.GrabitNative.finish(), 350);
         return;
       }
@@ -296,59 +310,91 @@ function renderSheet(info) {
       poll(true);
     } catch (err) { toast(err.message); btn.disabled = false; }
   };
-  body.replaceChildren(...[QUICK ? el("div", { class: "sh-label", text: "تنزيل بصيغة" }) : null, head(info), list,
+  body.replaceChildren(...[QUICK ? el("div", { class: "sh-label", text: "صاروخ SSS — اختر الصيغة" }) : null, head(info), list,
     el("div", { class: "sh-actions" }, btn)].filter(Boolean));
 }
 
 /* ───────── التنزيلات الجارية + المكتبة ───────── */
+const LIVE = ["queued", "downloading", "processing", "paused"];
+const post = (path) => api(path, { method: "POST" }).then(() => poll(true)).catch((e) => toast(e.message));
+const stat = (icon, text) => el("span", {}, ic(icon), text);
+
 function jobCard(j) {
-  const active = j.status === "downloading" || j.status === "processing" || j.status === "queued";
   const pct = Math.round(j.progress || 0);
-  const stText = j.note || { queued: "في الانتظار…", processing: "جارٍ المعالجة…", canceled: "أُلغي", error: j.error || "فشل",
-    downloading: `${pct}%` }[j.status];
+  const live = LIVE.includes(j.status);
+  const kindName = j.kind === "audio" ? "موسيقى" : "فيديو";
+  const sizeTxt = j.total
+    ? LTR((j.total_exact ? "" : "≈ ") + fmtSize(j.downloaded || 0) + " / " + fmtSize(j.total))
+    : (j.downloaded ? fmtSize(j.downloaded) : "");
   const acts = [];
-  if (active) acts.push(el("button", { text: "إلغاء", onclick: () => api(`/api/jobs/${j.id}/cancel`, { method: "POST" }).then(() => poll(true)) }));
+  if (j.status === "downloading" || j.status === "queued")
+    acts.push(el("button", { class: "alt", onclick: () => post(`/api/jobs/${j.id}/pause`) }, ic("pause"), "إيقاف مؤقت"));
+  if (j.status === "paused")
+    acts.push(el("button", { class: "alt", onclick: () => post(`/api/jobs/${j.id}/resume`) }, ic("play"), "استئناف"));
+  if (live) acts.push(el("button", { onclick: () => post(`/api/jobs/${j.id}/cancel`) }, ic("x"), "إلغاء"));
   if (j.status === "error" || j.status === "canceled") {
-    acts.push(el("button", { text: "إعادة المحاولة", onclick: () => api(`/api/jobs/${j.id}/retry`, { method: "POST" }).then(() => poll(true)) }));
-    acts.push(el("button", { text: "إزالة", onclick: () => api(`/api/jobs/${j.id}`, { method: "DELETE" }).then(() => poll(true)) }));
+    acts.push(el("button", { class: "alt", onclick: () => post(`/api/jobs/${j.id}/retry`) }, ic("refresh"), "إعادة المحاولة"));
+    acts.push(el("button", { onclick: () => api(`/api/jobs/${j.id}`, { method: "DELETE" }).then(() => poll(true)) }, ic("trash"), "إزالة"));
   }
-  return el("div", { class: "job" },
-    el("div", { class: "top" }, thumbEl(j.thumbnail),
+  const statusText = { queued: "في الانتظار…", processing: "جارٍ المعالجة…", paused: "متوقف مؤقتًا", canceled: "أُلغي",
+    error: j.error || "فشل", done: "اكتمل" }[j.status];
+  return el("div", { class: "job gb" },
+    el("div", { class: "top" }, thumbEl(j.thumbnail, fmtDur(j.duration)),
       el("div", { class: "meta" }, el("div", { class: "t", text: j.title, dir: "auto" }),
-        el("div", { class: "s", text: j.label }))),
-    active ? el("div", { class: "bar" + (j.status === "processing" ? " proc" : "") }, el("div", { style: `width:${j.status === "processing" ? 100 : pct}%` })) : null,
-    el("div", { class: "st" }, el("span", { class: j.status === "error" ? "err" : "", text: stText }),
-      el("span", { text: j.status === "downloading" ? [fmtSpeed(j.speed), fmtEta(j.eta)].filter(Boolean).join(" • ") : "" })),
+        el("div", { class: "pills" }, el("span", { class: "pill" }, ic(j.kind === "audio" ? "music" : "video"), kindName),
+          el("span", { class: "pill", text: j.label })))),
+    live ? el("div", { class: "prow" },
+      el("div", { class: "bar" + (j.status === "processing" ? " proc" : j.status === "paused" ? " paused" : "") },
+        el("div", { style: `width:${j.status === "processing" ? 100 : pct}%` })),
+      el("div", { class: "pct", text: j.status === "processing" ? "…" : pct + "%" })) : null,
+    j.status === "downloading" ? el("div", { class: "stats" },
+      stat("db", sizeTxt || "—"), el("i", { class: "sp" }),
+      stat("gauge", fmtSpeed(j.speed) || "—"), el("i", { class: "sp" }),
+      stat("clock", fmtEta(j.eta) || "—")) : null,
+    j.status !== "downloading" ? el("div", { class: "st-line" },
+      el("span", { class: j.status === "error" ? "err" : "", text: statusText }),
+      el("span", { text: live ? sizeTxt : "" })) : null,
     j.status === "error" ? detailEl(j.detail, "job-" + j.id) : null,
     acts.length ? el("div", { class: "actions" }, acts) : null);
 }
 
 function renderJobs() {
-  const n = S.jobs.filter((j) => ["queued", "downloading", "processing"].includes(j.status)).length;
+  const n = S.jobs.filter((j) => LIVE.includes(j.status)).length;
   const b = $("#badge");
   b.hidden = !n;
   b.textContent = n;
-  const sig = JSON.stringify(S.jobs);
+  const sig = JSON.stringify(S.jobs) + "|" + [...S.open].join(",");
   if (sig === S._sig) return;       // لا تعد بناء القائمة (يغلق العناصر المفتوحة) إن لم يتغير شيء
   S._sig = sig;
-  const live = S.jobs.filter((j) => ["queued", "downloading", "processing", "error", "canceled"].includes(j.status));
+  const live = S.jobs.filter((j) => [...LIVE, "error", "canceled"].includes(j.status));
   $("#active-jobs").replaceChildren(...live.map(jobCard));
+}
+
+function fileCard(f) {
+  const fresh = S.jobs.some((j) => j.status === "done" && j.filename === f.name);
+  const open = () => play(f);
+  const thumb = el("div", { class: "thumb", onclick: open, style: f.thumbnail ? `background-image:url("${f.thumbnail.replace(/"/g, "%22")}")` : "" },
+    f.thumbnail ? null : ic(f.kind === "audio" ? "music" : "video"));
+  const share = NATIVE
+    ? el("button", { class: "sq-btn alt", "aria-label": "مشاركة", onclick: () => window.GrabitNative.shareFile(f.name) }, ic("share"))
+    : el("a", { class: "sq-btn alt", href: `/files/${encodeURIComponent(f.name)}?dl=1`, download: f.name, "aria-label": "حفظ" }, ic("save"));
+  const del = el("button", { class: "sq-btn", "aria-label": "حذف", onclick: async () => {
+    if (!confirm("حذف هذا الملف نهائيًا؟")) return;
+    try { await api(`/api/files/${encodeURIComponent(f.name)}`, { method: "DELETE" }); refreshLibrary(); } catch (e) { toast(e.message); }
+  } }, ic("trash"));
+  return el("div", { class: "item gb" }, thumb,
+    el("div", { class: "meta", onclick: open }, el("div", { class: "t", text: f.title, dir: "auto" }),
+      el("div", { class: "pills" }, el("span", { class: "pill" }, ic(f.kind === "audio" ? "music" : "video"), f.kind === "audio" ? "موسيقى" : "فيديو"),
+        f.size ? el("span", { class: "pill" }, ic("db"), fmtSize(f.size)) : null,
+        fresh ? ic("check-c", "ic done-mark") : null)),
+    el("div", { class: "file-actions" }, share, del));
 }
 
 function renderFiles() {
   const fs = S.files.filter((f) => S.filter === "all" || f.kind === S.filter);
   const box = $("#files");
   if (!fs.length) return box.replaceChildren(el("div", { class: "empty", text: "لا توجد ملفات منزّلة بعد" }));
-  box.replaceChildren(...fs.map((f) => el("div", { class: "item" },
-    el("div", { class: "thumb", onclick: () => play(f), style: f.thumbnail ? `background-image:url("${f.thumbnail.replace(/"/g, "%22")}")` : "" },
-      f.thumbnail ? null : svg(f.kind === "audio" ? ICON.music : ICON.video)),
-    el("div", { class: "meta", onclick: () => play(f) }, el("div", { class: "t", text: f.title, dir: "auto" }),
-      el("div", { class: "s", text: `${f.kind === "audio" ? "موسيقى" : "فيديو"} • ${fmtSize(f.size)}` })),
-    NATIVE ? null : el("a", { class: "icon-btn", href: `/files/${encodeURIComponent(f.name)}?dl=1`, download: f.name, "aria-label": "حفظ" }, svg(ICON.save)),
-    el("button", { class: "icon-btn", "aria-label": "حذف", onclick: async () => {
-      if (!confirm("حذف هذا الملف نهائيًا؟")) return;
-      try { await api(`/api/files/${encodeURIComponent(f.name)}`, { method: "DELETE" }); refreshLibrary(); } catch (e) { toast(e.message); }
-    } }, svg(ICON.trash)))));
+  box.replaceChildren(...fs.map(fileCard));
 }
 $$("#lib-filter .chip").forEach((c) => c.addEventListener("click", () => {
   S.filter = c.dataset.f;
@@ -402,7 +448,7 @@ async function loadSettingsView() {
     const [s, st] = await Promise.all([api("/api/settings"), api("/api/status")]);
     S.settings = s;
     $("#s-dir").value = s.download_dir;
-    $("#s-dir").disabled = NATIVE; // المجلد ثابت على أندرويد: التنزيلات/Grabit
+    $("#s-dir").disabled = NATIVE; // المجلد ثابت على أندرويد (التنزيلات/Grabit — حفاظًا على ملفاتك القديمة)
     $("#s-kind").value = s.default_kind;
     $("#s-height").value = String(s.video_height);
     $("#s-audio").value = s.audio_format;
@@ -413,6 +459,9 @@ async function loadSettingsView() {
     $("#st-engine").textContent = st.engine ||
       (st.engine_state === "starting" ? "قيد التهيئة…" : st.engine_state ? "خطأ: " + st.engine_state : "غير مثبت ✗");
     $("#st-ffmpeg").textContent = st.ffmpeg ? "متوفر ✓" : "غير موجود ✗";
+    $("#ab-ver").textContent = st.version || "—";
+    $("#ab-eng").textContent = st.engine || "—";
+    updateNotifRow();
   } catch (e) { toast(e.message); }
 }
 $$("#themes .theme-btn").forEach((b) => b.addEventListener("click", async () => {
@@ -429,9 +478,18 @@ $("#s-save").onclick = async () => {
     toast("تم الحفظ ✓");
   } catch (e) { toast(e.message); }
 };
+const setBtn = (b, t) => { const sp = b.querySelector("span"); (sp || b).textContent = t; };
+function updateNotifRow() {
+  if (!NATIVE || !window.GrabitNative.notifEnabled) return;
+  const on = window.GrabitNative.notifEnabled();
+  $("#st-notif").textContent = on ? "مفعّلة ✓" : "معطّلة";
+  $("#s-notif").textContent = on ? "إعدادات" : "تفعيل";
+}
+$("#s-notif").onclick = () => { try { window.GrabitNative.requestNotifications(); } catch { /* ok */ } };
+window.grabitNotifChanged = updateNotifRow;
 $("#s-update").onclick = async (e) => {
   const b = e.currentTarget, out = $("#upd-msg");
-  b.disabled = true; b.textContent = "جارٍ التحديث… قد يستغرق دقيقة";
+  b.disabled = true; setBtn(b, "جارٍ التحديث… قد يستغرق دقيقة");
   out.hidden = true; out.replaceChildren();
   try {
     toast((await api("/api/update-engine", { method: "POST" })).message);
@@ -440,12 +498,18 @@ $("#s-update").onclick = async (e) => {
     out.hidden = false;
     out.replaceChildren(err.message, ...[detailEl(err.detail, "upd")].filter(Boolean));
   }
-  b.disabled = false; b.textContent = "تحديث المحرك (يصلح أعطال المواقع)";
+  b.disabled = false; setBtn(b, "تحديث المحرك (يصلح أعطال المواقع)");
 };
 
 /* ───────── جسر أندرويد ───────── */
 window.grabitOpen = (url) => { closePlayer(); show("home"); $("#q").value = url; openSheet(url); };
 window.grabitShow = (v) => show(v);
+window.grabitPlay = async (name) => {            // يُستدعى من إشعار الاكتمال: افتح المكتبة وشغّل الملف
+  closePlayer(); show("library");
+  try { S.files = (await api("/api/files")).files; renderFiles(); } catch { return; }
+  const f = S.files.find((x) => x.name === name);
+  if (f) play(f);
+};
 window.grabitBack = () => {                       // true = استهلكت الواجهة زر الرجوع
   if (!$("#player").hidden) { closePlayer(); return true; }
   if (!$("#sheet").hidden) { closeSheet(); return true; }
@@ -464,6 +528,7 @@ window.grabitBack = () => {                       // true = استهلكت ال�
   if (p.has("token") || shared) history.replaceState(null, "", "/");
   applyTheme(S.settings && S.settings.theme || document.documentElement.dataset.theme);
   if (QUICK) {
+    $("#splash").remove();
     const go = (u) => (u ? openSheet(u) : (window.GrabitNative.toast("لا يوجد رابط في الحافظة"), window.GrabitNative.finish()));
     if (p.get("url")) go(p.get("url"));
     else {                                  // وضع «الرابط المنسوخ»: الحافظة تُقرأ بعد أن تأخذ النافذة التركيز
@@ -473,6 +538,7 @@ window.grabitBack = () => {                       // true = استهلكت ال�
     return;
   }
   poll();
+  setTimeout(() => $("#splash").classList.add("hide"), 650);
   $$(".native-only").forEach((r) => (r.hidden = !NATIVE));
   if (NATIVE) api("/api/app-update").then((r) => {
     if (!r.available) return;

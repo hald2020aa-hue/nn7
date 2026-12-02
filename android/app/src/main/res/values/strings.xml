@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">صاروخ SSS</string>
     <string name="sc_short">تنزيل المنسوخ</string>
-    <string name="sc_long">تنزيل الرابط المنسوخ</string>
+    <string name="sc_long">تنزيل الرابط المنسوخ — صاروخ SSS</string>
     <string name="tile_label">تنزيل الرابط</string>
+    <string name="n_cancel">إلغاء</string>
+    <string name="n_pause">إيقاف مؤقت</string>
+    <string name="n_resume">استئناف</string>
+    <string name="n_open">فتح صاروخ SSS</string>
+    <string name="n_play">تشغيل</string>
 </resources>

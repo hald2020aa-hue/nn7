@@ -16,7 +16,7 @@ import androidx.activity.OnBackPressedCallback
 import java.net.URLEncoder
 
 /**
- * نافذة التنزيل السريع: تظهر فوق التطبيق المصدر (يوتيوب مثلًا) بخلفية شفافة دون فتح Grabit.
+ * نافذة التنزيل السريع: تظهر فوق التطبيق المصدر (يوتيوب مثلًا) بخلفية شفافة دون فتح صاروخ SSS.
  * تُفتح من: مشاركة رابط، تحديد نص، اختصار «تنزيل الرابط المنسوخ»، أو بلاطة الإعدادات السريعة.
  */
 class QuickActivity : ComponentActivity() {
@@ -34,7 +34,7 @@ class QuickActivity : ComponentActivity() {
         @JavascriptInterface fun copy(text: String) {
             runOnUiThread {
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("Grabit", text))
+                    .setPrimaryClip(ClipData.newPlainText("SSS ROCKET", text))
             }
         }
         @JavascriptInterface fun openBrowser(url: String) {}

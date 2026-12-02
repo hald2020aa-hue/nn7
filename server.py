@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Grabit — خادم تنزيل الفيديو والصوت من مواقع كثيرة (يعتمد على yt-dlp + ffmpeg)."""
+"""صاروخ SSS (SSS ROCKET) — خادم تنزيل الفيديو والصوت من مواقع كثيرة (يعتمد على yt-dlp + ffmpeg)."""
 import argparse
 import json
 import mimetypes
@@ -53,6 +53,9 @@ SETTINGS: dict = {}
 
 
 # ───────────────────────── الإعدادات والمهام (حفظ على القرص) ─────────────────────────
+APP_VERSION = "0.3.0"
+
+
 def load_state():
     global SETTINGS
     SETTINGS = dict(DEFAULTS)
@@ -266,6 +269,7 @@ def status():
         engine=yt_dlp.version.__version__ if yt_dlp else None,
         ffmpeg=has_ffmpeg(),
         download_dir=str(download_dir()),
+        app="SSS ROCKET", version=APP_VERSION,
     )
 
 
@@ -368,14 +372,18 @@ def start_download():
     if not OPTION_RE.match(option):
         return jsonify(error="خيار تنزيل غير صالح"), 400
     meta = (INFO_CACHE.get(url) or (0, {}))[1]
-    label = next((o["label"] for o in meta.get("options", []) if o["id"] == option), option)
+    label, estimate = option, 0
+    for o in meta.get("options", []):
+        if o["id"] == option:
+            label, estimate = o["label"], o.get("size") or 0
     job = {
         "id": uuid.uuid4().hex[:12], "url": url, "option": option, "label": label,
         "kind": "audio" if option.startswith("a:") else "video",
         "title": meta.get("title") or url, "thumbnail": meta.get("thumbnail", ""),
         "status": "queued", "progress": 0.0, "speed": 0, "eta": None,
         "filename": None, "size": 0, "error": None, "created": time.time(),
-        "_cancel": False,
+        "total": estimate, "total_exact": False, "downloaded": 0, "duration": meta.get("duration") or 0,
+        "_cancel": False, "_pause": False,
     }
     with LOCK:
         JOBS[job["id"]] = job
@@ -397,12 +405,16 @@ def pump():
 
 def run_job(job: dict):
     def hook(d):
-        if job["_cancel"]:
+        if job["_cancel"] or job["_pause"]:
             raise yt_dlp.utils.DownloadCancelled("canceled")
         if d["status"] == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             frac = (d.get("downloaded_bytes", 0) / total) if total else 0
             n = len((d.get("info_dict") or {}).get("requested_formats") or [1])
+            if n == 1 and total:
+                job["total"], job["total_exact"] = int(total), bool(d.get("total_bytes"))
+            if job["total"]:
+                job["downloaded"] = int(job["total"] * min(0.99, (job.get("_streams_done", 0) + frac) / n))
             job["_streams_done"] = job.get("_streams_done", 0)
             job["progress"] = round(min(0.99, (job["_streams_done"] + frac) / n) * 100, 1)
             job["speed"], job["eta"] = d.get("speed") or 0, d.get("eta")
@@ -422,13 +434,16 @@ def run_job(job: dict):
             path = (res.get("requested_downloads") or [{}])[0].get("filepath") or ydl.prepare_filename(res)
         if not os.path.exists(path):
             raise FileNotFoundError("لم يُعثر على الملف الناتج")
+        sz = os.path.getsize(path)
         job.update(status="done", progress=100.0, speed=0, eta=None,
-                   filename=os.path.basename(path), size=os.path.getsize(path))
+                   filename=os.path.basename(path), size=sz, total=sz, downloaded=sz, total_exact=True)
         if not job["title"] or job["title"] == job["url"]:
             job["title"] = res.get("title") or job["title"]
             job["thumbnail"] = pick_thumb(res)
     except Exception as e:
-        if job["_cancel"] or "DownloadCancelled" in type(e).__name__:
+        if job["_pause"] and not job["_cancel"]:
+            job.update(status="paused", error=None, speed=0, eta=None)
+        elif job["_cancel"] or "DownloadCancelled" in type(e).__name__:
             job.update(status="canceled", error=None, speed=0, eta=None)
         else:
             job.update(status="error", error=friendly_error(e), detail=str(e)[-1500:], speed=0, eta=None)
@@ -452,11 +467,36 @@ def list_jobs():
 def cancel_job(jid):
     with LOCK:
         j = JOBS.get(jid) or abort(404)
-        if j["status"] == "queued":
-            j.update(status="canceled", _started=True)
+        if j["status"] in ("queued", "paused"):
+            j.update(status="canceled", _started=True, _pause=False)
         else:
             j["_cancel"] = True
     save_jobs()
+    return jsonify(ok=True)
+
+
+@app.post("/api/jobs/<jid>/pause")
+def pause_job(jid):
+    with LOCK:
+        j = JOBS.get(jid) or abort(404)
+        if j["status"] == "queued":
+            j.update(status="paused", _started=True, speed=0)
+        elif j["status"] == "downloading":
+            j["_pause"] = True
+        else:
+            return jsonify(error="لا يمكن إيقاف هذه المهمة مؤقتًا"), 400
+    save_jobs()
+    return jsonify(ok=True)
+
+
+@app.post("/api/jobs/<jid>/resume")
+def resume_job(jid):
+    with LOCK:
+        j = JOBS.get(jid) or abort(404)
+        if j["status"] != "paused":
+            return jsonify(error="لا يمكن استئناف هذه المهمة"), 400
+        j.update(status="queued", _pause=False, _cancel=False, _started=False, created=time.time())
+    pump()
     return jsonify(ok=True)
 
 
@@ -466,7 +506,7 @@ def retry_job(jid):
         j = JOBS.get(jid) or abort(404)
         if j["status"] not in ("error", "canceled"):
             return jsonify(error="لا يمكن إعادة هذه المهمة"), 400
-        j.update(status="queued", progress=0.0, error=None, _cancel=False, _started=False,
+        j.update(status="queued", progress=0.0, downloaded=0, error=None, _cancel=False, _pause=False, _started=False,
                  _streams_done=0, created=time.time())
     pump()
     return jsonify(ok=True)
@@ -574,7 +614,7 @@ def update_engine():
 
 # ───────────────────────── التشغيل ─────────────────────────
 def main():
-    ap = argparse.ArgumentParser(description="Grabit server")
+    ap = argparse.ArgumentParser(description="SSS ROCKET server")
     ap.add_argument("--host", default="127.0.0.1", help="استخدم 0.0.0.0 للوصول من أجهزة الشبكة المحلية")
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--token", default=os.environ.get("GRABIT_TOKEN"),

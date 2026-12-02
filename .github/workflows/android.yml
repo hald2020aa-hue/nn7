@@ -45,5 +45,5 @@ jobs:
           gh release delete nightly --cleanup-tag -y || true
           gh release create nightly android/app/build/outputs/apk/debug/*.apk \
             --prerelease --target "$GITHUB_SHA" \
-            --title "Grabit — آخر بناء" \
+            --title "صاروخ SSS (SSS ROCKET) — آخر بناء" \
             --notes "ملفات APK تجريبية. على أغلب الهواتف الحديثة نزّل ملف arm64-v8a. التثبيت يتطلب السماح بالتثبيت من مصادر غير معروفة. sha:${GITHUB_SHA::7}"

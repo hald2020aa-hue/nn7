@@ -87,7 +87,7 @@ class BrowserActivity : ComponentActivity() {
         val fab = TextView(this).apply {
             text = "⬇  تنزيل"; textSize = 16f; setTextColor(th.ink); typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER; setPadding(dp(22), dp(13), dp(22), dp(13)); elevation = dp(8).toFloat()
-            background = GradientDrawable().apply { setColor(accent); cornerRadius = dp(30).toFloat() }
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(accent, if (Prefs.theme == "neon") Color.parseColor("#B026FF") else accent)).apply { cornerRadius = dp(30).toFloat() }
             setOnClickListener { sendBack() }
         }
 

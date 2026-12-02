@@ -25,11 +25,24 @@ class MainActivity : ComponentActivity() {
     private var pageReady = false
     private var pendingUrl: String? = null
     private var pendingLibrary = false
+    private var pendingPlay: String? = null
 
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringExtra("url")?.let { openInUi(it) }
     }
-    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok && userAsked) { userAsked = false; openNotifSettings() }
+        if (pageReady) web.evaluateJavascript("window.grabitNotifChanged && window.grabitNotifChanged()", null)
+    }
+    private var userAsked = false
+
+    private fun notifEnabled() = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+    private fun openNotifSettings() {
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+        } catch (_: Exception) {}
+    }
 
     /** الدوال المعروضة للواجهة. تُحمَّل فقط صفحاتنا المحلية داخل هذا الـ WebView. */
     inner class Bridge {
@@ -49,10 +62,20 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun openExternal(url: String) {
             runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} }
         }
+        @JavascriptInterface fun notifEnabled(): Boolean = this@MainActivity.notifEnabled()
+        @JavascriptInterface fun requestNotifications() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    userAsked = true; notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else openNotifSettings()
+            }
+        }
+        @JavascriptInterface fun openFile(name: String) { runOnUiThread { fileIntent(name, false) } }
+        @JavascriptInterface fun shareFile(name: String) { runOnUiThread { fileIntent(name, true) } }
         @JavascriptInterface fun copy(text: String) {
             runOnUiThread {
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("Grabit", text))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("SSS ROCKET", text))
             }
         }
         @JavascriptInterface fun clipboard(): String = try {
@@ -81,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(v: WebView, url: String) {
                     pageReady = true
                     pendingUrl?.let { pendingUrl = null; openInUi(it) }
+                    pendingPlay?.let { f -> pendingPlay = null; web.evaluateJavascript("window.grabitPlay && window.grabitPlay(${JSONObject.quote(f)})", null) }
                     if (pendingLibrary) { pendingLibrary = false; web.evaluateJavascript("window.grabitShow && window.grabitShow('library')", null) }
                 }
             }
@@ -117,9 +141,29 @@ class MainActivity : ComponentActivity() {
             else pendingLibrary = true
             return
         }
+        i?.getStringExtra("play_file")?.let { f ->
+            i.removeExtra("play_file")
+            val js = "window.grabitPlay && window.grabitPlay(${JSONObject.quote(f)})"
+            if (pageReady) web.evaluateJavascript(js, null) else pendingPlay = f
+            return
+        }
         if (i?.action != Intent.ACTION_SEND) return
         val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
         Regex("https?://[^\\s\"'<>]+").find(text)?.value?.let { openInUi(it) }
+    }
+
+    /** يفتح الملف المنزَّل في تطبيق آخر أو يشاركه (يُعطى إذن قراءة مؤقتًا عبر MediaStore). */
+    private fun fileIntent(name: String, share: Boolean) {
+        val item = Media.find(this, name) ?: return android.widget.Toast.makeText(this, "الملف غير موجود", android.widget.Toast.LENGTH_SHORT).show()
+        val mime = Media.mimeOf(name)
+        try {
+            val i = if (share) Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, item.uri)
+            else Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, mime)
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(if (share) Intent.createChooser(i, null) else i)
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "لا يوجد تطبيق لفتح هذا الملف", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchBrowser(url: String) = browser.launch(Intent(this, BrowserActivity::class.java).putExtra("url", url))

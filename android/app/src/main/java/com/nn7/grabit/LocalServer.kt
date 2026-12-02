@@ -108,7 +108,8 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
         if (get && uri == "/api/status") return json(JSONObject()
             .put("engine", if (Engine.isReady) Engine.version().ifEmpty { "yt-dlp" } else JSONObject.NULL)
             .put("engine_state", if (Engine.isReady) "ready" else Engine.error ?: "starting")
-            .put("ffmpeg", Engine.isReady).put("download_dir", Prefs.DIR).put("native", true))
+            .put("ffmpeg", Engine.isReady).put("download_dir", Prefs.DIR).put("native", true)
+            .put("app", "SSS ROCKET").put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.GIT_SHA))
 
         // ── معلومات وبحث ──
         if (get && uri == "/api/info") return json(Engine.info(cleanUrl(q["url"]?.firstOrNull())))
@@ -127,11 +128,15 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
             return json(JSONObject().put("id", Jobs.add(url, option).id), Response.Status.CREATED)
         }
         if (get && uri == "/api/jobs") return json(JSONObject().put("jobs", Jobs.list()))
-        Regex("^/api/jobs/([0-9a-f]+)(/cancel|/retry)?$").find(uri)?.let { m ->
+        Regex("^/api/jobs/([0-9a-f]+)(/cancel|/retry|/pause|/resume)?$").find(uri)?.let { m ->
             val id = m.groupValues[1]
             if (Jobs.get(id) == null) return err("غير موجود", 404)
             when {
                 post && m.groupValues[2] == "/cancel" -> { Jobs.cancel(id); return json(JSONObject().put("ok", true)) }
+                post && m.groupValues[2] == "/pause" ->
+                    return if (Jobs.pause(id)) json(JSONObject().put("ok", true)) else err("لا يمكن إيقاف هذه المهمة مؤقتًا")
+                post && m.groupValues[2] == "/resume" ->
+                    return if (Jobs.resume(id)) json(JSONObject().put("ok", true)) else err("لا يمكن استئناف هذه المهمة")
                 post && m.groupValues[2] == "/retry" ->
                     return if (Jobs.retry(id)) json(JSONObject().put("ok", true)) else err("لا يمكن إعادة هذه المهمة")
                 del && m.groupValues[2].isEmpty() ->

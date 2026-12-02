@@ -102,6 +102,32 @@ class T(unittest.TestCase):
         j = wait(self.c, jid, {"canceled", "done", "error"})
         self.assertEqual(j["status"], "canceled", j)
 
+    def test_07b_pause_resume(self):
+        url = "https://slow.example/v"
+        jid = self.c.post("/api/download", json={"url": url, "option": "v:360"}).json["id"]
+        wait(self.c, jid, {"downloading"})
+        self.assertEqual(self.c.post(f"/api/jobs/{jid}/pause").status_code, 200)
+        j = wait(self.c, jid, {"paused", "done", "error"})
+        self.assertEqual(j["status"], "paused", j)
+        self.assertEqual(self.c.post(f"/api/jobs/{jid}/pause").status_code, 400)       # لا يُوقَف مرتين
+        self.assertEqual(self.c.post(f"/api/jobs/{jid}/resume").status_code, 200)
+        j = wait(self.c, jid, {"done", "error"}, t=15)
+        self.assertEqual(j["status"], "done", j)
+        self.assertGreater(j["size"], 0); self.assertEqual(j["downloaded"], j["size"]); self.assertTrue(j["total_exact"])
+        self.assertEqual(self.c.post(f"/api/jobs/{jid}/resume").status_code, 400)      # ليست متوقفة
+        # الإلغاء من حالة الإيقاف
+        jid2 = self.c.post("/api/download", json={"url": url, "option": "v:360"}).json["id"]
+        wait(self.c, jid2, {"downloading"}); self.c.post(f"/api/jobs/{jid2}/pause"); wait(self.c, jid2, {"paused"})
+        self.c.post(f"/api/jobs/{jid2}/cancel")
+        self.assertEqual(wait(self.c, jid2, {"canceled", "error"})["status"], "canceled")
+
+    def test_07c_job_fields_and_status(self):
+        jid = self.c.post("/api/download", json={"url": "https://ok.example/v", "option": "v:360"}).json["id"]
+        j = wait(self.c, jid, {"done", "error"})
+        for k in ("total", "downloaded", "duration", "total_exact"): self.assertIn(k, j)
+        st = self.c.get("/api/status").json
+        self.assertEqual(st["app"], "SSS ROCKET"); self.assertTrue(st["version"])
+
     def test_08_parallel_limit(self):
         server.SETTINGS["max_parallel"] = 1
         ids = [self.c.post("/api/download", json={"url": f"https://slow.example/{i}", "option": "v:360"}).json["id"] for i in range(2)]

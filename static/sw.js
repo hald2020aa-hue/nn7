@@ -1,5 +1,5 @@
 // يخزّن هيكل الواجهة فقط؛ طلبات /api و /files تذهب دائمًا للشبكة.
-const CACHE = "grabit-v1";
+const CACHE = "sss-v2";
 const SHELL = ["/", "/static/style.css", "/static/app.js", "/static/icon.svg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {

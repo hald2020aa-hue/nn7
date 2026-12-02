@@ -22,7 +22,13 @@ class Job(val id: String, val url: String, val option: String, var label: String
     @Volatile var error: String? = null
     @Volatile var created: Double = System.currentTimeMillis() / 1000.0
     @Volatile var cancel = false
+    @Volatile var pause = false             // إيقاف مؤقت: نقتل العملية ونُبقي الملفات الجزئية
     @Volatile var started = false
+    @Volatile var total: Long = 0           // الحجم الكلي (حقيقي إن أخبرنا yt-dlp به، وإلا تقديري)
+    @Volatile var totalExact = false
+    @Volatile var downloaded: Long = 0
+    @Volatile var duration: Double = 0.0
+    val stop: Boolean get() = cancel || pause
     @Volatile var merge = true
     @Volatile var note: String? = null     // مثل «بانتظار Wi-Fi»
     @Volatile var detail: String? = null   // النص الخام للخطأ
@@ -33,6 +39,7 @@ class Job(val id: String, val url: String, val option: String, var label: String
         .put("speed", speed).put("eta", eta ?: JSONObject.NULL).put("filename", filename ?: JSONObject.NULL)
         .put("size", size).put("error", error ?: JSONObject.NULL).put("created", created)
         .put("note", note ?: JSONObject.NULL).put("detail", detail ?: JSONObject.NULL)
+        .put("total", total).put("total_exact", totalExact).put("downloaded", downloaded).put("duration", duration)
 }
 
 object Jobs {
@@ -58,6 +65,8 @@ object Jobs {
                 j.error = if (o.isNull("error")) null else o.optString("error")
                 j.detail = if (o.isNull("detail")) null else o.optString("detail")
                 j.created = o.optDouble("created", 0.0)
+                j.total = o.optLong("total"); j.totalExact = o.optBoolean("total_exact")
+                j.downloaded = o.optLong("downloaded"); j.duration = o.optDouble("duration", 0.0)
                 j.started = true
                 if (j.status in setOf("queued", "downloading", "processing")) {
                     j.status = "error"; j.error = "أُغلق التطبيق قبل اكتمال التنزيل"
@@ -74,6 +83,10 @@ object Jobs {
         } catch (_: Exception) {}
     }
 
+    fun activeJobs(): List<Job> = jobs.values.filter { it.status == "downloading" || it.status == "processing" }
+    fun queuedCount(): Int = jobs.values.count { it.status == "queued" }
+    fun activeCount(): Int = activeJobs().size + queuedCount()
+
     fun list(): JSONArray = JSONArray(jobs.values.sortedByDescending { it.created }.map { it.toJson() })
     fun get(id: String): Job? = jobs[id]
 
@@ -81,15 +94,19 @@ object Jobs {
         val meta = Engine.cachedInfo(url)
         var label = option
         var merge = true
+        var estimate = 0L
         meta?.optJSONArray("options")?.let { a ->
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
-                if (o.getString("id") == option) { label = o.getString("label"); merge = o.optBoolean("merge", true) }
+                if (o.getString("id") == option) {
+                    label = o.getString("label"); merge = o.optBoolean("merge", true); estimate = o.optLong("size")
+                }
             }
         }
         val j = Job(UUID.randomUUID().toString().replace("-", "").take(12), url, option, label, if (option.startsWith("a:")) "audio" else "video")
         j.merge = merge
-        meta?.let { j.title = it.optString("title", url); j.thumbnail = it.optString("thumbnail") }
+        j.total = estimate
+        meta?.let { j.title = it.optString("title", url); j.thumbnail = it.optString("thumbnail"); j.duration = it.optDouble("duration", 0.0).let { d -> if (d.isNaN()) 0.0 else d } }
         jobs[j.id] = j
         pump()
         return j
@@ -97,14 +114,38 @@ object Jobs {
 
     fun cancel(id: String) {
         val j = jobs[id] ?: return
-        if (j.status == "queued") { j.status = "canceled"; j.started = true; save(); notifyActive() }
-        else { j.cancel = true; Engine.cancel(id) }
+        when (j.status) {
+            "queued", "paused" -> {
+                j.status = "canceled"; j.started = true; j.pause = false; j.note = null
+                File(App.instance.filesDir, "tmp/$id").deleteRecursively()
+                save(); Notifier.dismiss(App.instance, id); notifyActive(); pump()
+            }
+            else -> { j.cancel = true; Engine.cancel(id) }
+        }
+    }
+
+    /** إيقاف مؤقت: نُنهي عملية yt-dlp ونُبقي ملفات .part ليكمل منها «الاستئناف». */
+    fun pause(id: String): Boolean {
+        val j = jobs[id] ?: return false
+        if (j.status == "queued") { j.status = "paused"; j.started = true; j.speed = 0; save(); notifyActive(); return true }
+        if (j.status != "downloading") return false
+        j.pause = true; Engine.cancel(id)
+        return true
+    }
+
+    fun resume(id: String): Boolean {
+        val j = jobs[id] ?: return false
+        if (j.status != "paused") return false
+        j.status = "queued"; j.pause = false; j.cancel = false; j.started = false; j.note = null
+        j.created = System.currentTimeMillis() / 1000.0
+        pump()
+        return true
     }
 
     fun retry(id: String): Boolean {
         val j = jobs[id] ?: return false
         if (j.status != "error" && j.status != "canceled") return false
-        j.status = "queued"; j.progress = 0.0; j.error = null; j.detail = null; j.note = null; j.cancel = false; j.started = false
+        j.status = "queued"; j.progress = 0.0; j.downloaded = 0; j.error = null; j.detail = null; j.note = null; j.cancel = false; j.pause = false; j.started = false
         j.created = System.currentTimeMillis() / 1000.0
         pump()
         return true
@@ -116,6 +157,7 @@ object Jobs {
         if (j.status == "downloading" || j.status == "processing") return false
         jobs.remove(id); save()
         File(App.instance.filesDir, "tmp/$id").deleteRecursively()
+        Notifier.dismiss(App.instance, id)
         return true
     }
 
@@ -154,22 +196,22 @@ object Jobs {
             j.status = "processing"; j.progress = 99.0; j.speed = 0; j.eta = null
             val saved = Media.export(App.instance, out)
             j.filename = saved
-            j.size = out.length()
+            j.size = out.length(); j.total = j.size; j.downloaded = j.size; j.totalExact = true
             j.progress = 100.0; j.status = "done"
         } catch (_: CancelledException) {
-            j.status = "canceled"; j.error = null
+            if (j.pause && !j.cancel) { j.status = "paused"; j.error = null } else { j.status = "canceled"; j.error = null }
         } catch (e: UserError) {
             j.status = "error"; j.error = e.message; j.detail = e.detail
         } catch (e: Exception) {
-            j.status = if (j.cancel) "canceled" else "error"
-            j.error = if (j.cancel) null else Engine.friendlyError(e)
-            j.detail = if (j.cancel) null else Engine.rawError(e)
+            j.status = if (j.cancel) "canceled" else if (j.pause) "paused" else "error"
+            j.error = if (j.stop) null else Engine.friendlyError(e)
+            j.detail = if (j.stop) null else Engine.rawError(e)
         } finally {
             j.speed = 0; j.eta = null; j.note = null
             // عند الفشل نُبقي الملفات الجزئية ليستأنف yt-dlp منها عند «إعادة المحاولة»
             if (j.status == "done" || j.status == "canceled") tmp.deleteRecursively()
             save()
-            if (j.status == "done" || j.status == "error") Notifier.finished(App.instance, j.title, j.status == "done")
+            Notifier.jobEnded(App.instance, j)
             pump()
         }
     }
@@ -183,7 +225,7 @@ object Jobs {
         lastNotify = now
         val active = jobs.values.filter { it.status == "downloading" || it.status == "processing" }
         if (active.isEmpty()) return
-        Notifier.progress(App.instance, active.size, active.map { it.progress }.average().toInt())
+        Notifier.progress(App.instance, active, jobs.values.count { it.status == "queued" })
     }
 
     private fun notifyActive() {

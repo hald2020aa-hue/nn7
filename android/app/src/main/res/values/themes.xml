@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0E0E10</color>
-    <color name="accent">#F6B900</color>
-    <style name="Theme.Grabit" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
+    <color name="bg">#050507</color>
+    <color name="accent">#FF1744</color>
+    <color name="accent2">#B026FF</color>
+    <color name="text_dim">#B8B2C6</color>
+    <!-- Splash: قبل أندرويد 12 تُرسم الخلفية والصاروخ كخلفية للنافذة؛ ثم يستبدلها الـ WebView -->
+    <style name="Theme.SSS" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_window</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
     <!-- نافذة التنزيل السريع: شفافة فوق التطبيق المصدر -->
-    <style name="Theme.Grabit.Quick" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.SSS.Quick" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>

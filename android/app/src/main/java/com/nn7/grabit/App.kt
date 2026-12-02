@@ -9,6 +9,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Notifier.ensureChannels(this)
+        Notifier.clearStale(this)
         Jobs.load(this)
         Engine.start(this)
         server = LocalServer.create(this).also { it.start(5000, false) }

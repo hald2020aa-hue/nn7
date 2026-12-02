@@ -258,6 +258,15 @@ object Engine {
         return (v * mul).toLong()
     }
 
+    private val totalRe = Regex("""of\s+~?\s*([\d.]+)\s*([KMG]?)i?B""")
+    /** حجم الملف الحالي كما يطبعه yt-dlp («of 55.60MiB» أو «of ~55.6MiB»)؛ null إن لم يظهر. */
+    private fun parseTotal(line: String): Long? {
+        val m = totalRe.find(line) ?: return null
+        val v = m.groupValues[1].toDoubleOrNull() ?: return null
+        val mul = when (m.groupValues[2]) { "K" -> 1024.0; "M" -> 1048576.0; "G" -> 1073741824.0; else -> 1.0 }
+        return (v * mul).toLong().takeIf { it > 0 }
+    }
+
     /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. لا يمسح المجلد: yt-dlp يستأنف الملفات الجزئية. */
     fun download(job: Job, tmp: File): File {
         await()
@@ -265,7 +274,7 @@ object Engine {
         val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
         var last: Throwable? = null
         for ((attempt, client) in clients.withIndex()) {
-            if (job.cancel) throw CancelledException()
+            if (job.stop) throw CancelledException()
             if (attempt > 0) { job.progress = 0.0; job.note = "محاولة بديلة ($attempt)…" }
             val req = buildRequest(job, tmp)
             if (client != null) req.addOption("--extractor-args", client)
@@ -273,23 +282,25 @@ object Engine {
             var lastPct = 0f
             try {
                 YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
-                    if (job.cancel) return@execute
+                    if (job.stop) return@execute
                     // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
                     if (progress + 30f < lastPct && stream + 1 < expected) stream++
                     lastPct = progress
                     val overall = (stream + progress / 100f) / expected
                     job.progress = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
                     job.speed = parseSpeed(line)
+                    parseTotal(line)?.let { t -> if (expected == 1) { job.total = t; job.totalExact = true } }
+                    if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
                     job.eta = if (eta >= 0) eta else null
                     job.note = null
                     Jobs.onProgress()
                 }
-                if (job.cancel) throw CancelledException()
+                if (job.stop) throw CancelledException()
                 return findOutput(tmp)
             } catch (e: CancelledException) {
                 throw e
             } catch (e: Exception) {
-                if (job.cancel) throw CancelledException()
+                if (job.stop) throw CancelledException()
                 last = e
                 if (!retryable(e)) break
                 tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط مختلف = لا فائدة من الجزئي
