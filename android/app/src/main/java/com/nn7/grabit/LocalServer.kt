@@ -21,7 +21,8 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
     private fun json(o: Any, status: Response.IStatus = Response.Status.OK): Response =
         newFixedLengthResponse(status, "application/json; charset=utf-8", o.toString())
 
-    private fun err(msg: String, code: Int = 400): Response = json(JSONObject().put("error", msg), when (code) {
+    private fun err(msg: String, code: Int = 400, detail: String? = null): Response =
+        json(JSONObject().put("error", msg).apply { if (detail != null) put("detail", detail) }, when (code) {
         400 -> Response.Status.BAD_REQUEST
         401 -> Response.Status.UNAUTHORIZED
         404 -> Response.Status.NOT_FOUND
@@ -70,9 +71,9 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
             resp.addHeader("X-Content-Type-Options", "nosniff")
             return resp
         } catch (e: UserError) {
-            return err(e.message ?: "خطأ", e.code)
+            return err(e.message ?: "خطأ", e.code, e.detail)
         } catch (e: Exception) {
-            return err(Engine.friendlyError(e), 500)
+            return err(Engine.friendlyError(e), 500, Engine.rawError(e))
         }
     }
 
@@ -96,7 +97,7 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
 
         // ── الحالة ──
         if (get && uri == "/api/status") return json(JSONObject()
-            .put("engine", if (Engine.isReady) "yt-dlp (مضمَّن)" else JSONObject.NULL)
+            .put("engine", if (Engine.isReady) Engine.version().ifEmpty { "yt-dlp" } else JSONObject.NULL)
             .put("engine_state", if (Engine.isReady) "ready" else Engine.error ?: "starting")
             .put("ffmpeg", Engine.isReady).put("download_dir", Prefs.DIR).put("native", true))
 
@@ -140,8 +141,8 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
         // ── الإعدادات والتحديث ──
         if (get && uri == "/api/settings") return json(Prefs.toJson())
         if (post && uri == "/api/settings") { Prefs.update(body(session)); Jobs.pump(); return json(Prefs.toJson()) }
-        if (post && uri == "/api/update-engine")
-            return json(JSONObject().put("message", "المحرك يتحدّث مع إصدارات التطبيق الجديدة (صفحة Releases على GitHub)"))
+        if (post && uri == "/api/update-engine") return json(JSONObject().put("message", Engine.update()))
+        if (get && uri == "/api/app-update") return json(Updater.check())
 
         return err("غير موجود", 404)
     }

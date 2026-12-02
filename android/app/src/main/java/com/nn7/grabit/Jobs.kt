@@ -24,12 +24,15 @@ class Job(val id: String, val url: String, val option: String, var label: String
     @Volatile var cancel = false
     @Volatile var started = false
     @Volatile var merge = true
+    @Volatile var note: String? = null     // مثل «بانتظار Wi-Fi»
+    @Volatile var detail: String? = null   // النص الخام للخطأ
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("url", url).put("option", option).put("label", label).put("kind", kind)
         .put("title", title).put("thumbnail", thumbnail).put("status", status).put("progress", progress)
         .put("speed", speed).put("eta", eta ?: JSONObject.NULL).put("filename", filename ?: JSONObject.NULL)
         .put("size", size).put("error", error ?: JSONObject.NULL).put("created", created)
+        .put("note", note ?: JSONObject.NULL).put("detail", detail ?: JSONObject.NULL)
 }
 
 object Jobs {
@@ -53,6 +56,7 @@ object Jobs {
                 j.filename = if (o.isNull("filename")) null else o.optString("filename")
                 j.size = o.optLong("size")
                 j.error = if (o.isNull("error")) null else o.optString("error")
+                j.detail = if (o.isNull("detail")) null else o.optString("detail")
                 j.created = o.optDouble("created", 0.0)
                 j.started = true
                 if (j.status in setOf("queued", "downloading", "processing")) {
@@ -100,7 +104,7 @@ object Jobs {
     fun retry(id: String): Boolean {
         val j = jobs[id] ?: return false
         if (j.status != "error" && j.status != "canceled") return false
-        j.status = "queued"; j.progress = 0.0; j.error = null; j.cancel = false; j.started = false
+        j.status = "queued"; j.progress = 0.0; j.error = null; j.detail = null; j.note = null; j.cancel = false; j.started = false
         j.created = System.currentTimeMillis() / 1000.0
         pump()
         return true
@@ -111,14 +115,26 @@ object Jobs {
         val j = jobs[id] ?: return true
         if (j.status == "downloading" || j.status == "processing") return false
         jobs.remove(id); save()
+        File(App.instance.filesDir, "tmp/$id").deleteRecursively()
         return true
+    }
+
+    private fun networkAllowed(): Boolean {
+        if (!Prefs.wifiOnly) return true
+        return try {
+            val cm = App.instance.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+        } catch (_: Exception) { true }
     }
 
     fun pump() {
         synchronized(lock) {
             val running = jobs.values.count { it.status == "downloading" || it.status == "processing" }
-            val next = jobs.values.filter { it.status == "queued" && !it.started }.sortedBy { it.created }
-                .take(maxOf(0, Prefs.maxParallel - running))
+            val waiting = jobs.values.filter { it.status == "queued" && !it.started }.sortedBy { it.created }
+            val allowed = networkAllowed()
+            waiting.forEach { it.note = if (allowed) null else "بانتظار شبكة Wi-Fi…" }
+            if (!allowed && waiting.isNotEmpty()) main.postDelayed({ pump() }, 8000)   // أعد الفحص لاحقًا
+            val next = if (allowed) waiting.take(maxOf(0, Prefs.maxParallel - running)) else emptyList()
             for (j in next) {
                 j.started = true
                 j.status = "downloading"
@@ -143,16 +159,31 @@ object Jobs {
         } catch (_: CancelledException) {
             j.status = "canceled"; j.error = null
         } catch (e: UserError) {
-            j.status = "error"; j.error = e.message
+            j.status = "error"; j.error = e.message; j.detail = e.detail
         } catch (e: Exception) {
             j.status = if (j.cancel) "canceled" else "error"
             j.error = if (j.cancel) null else Engine.friendlyError(e)
+            j.detail = if (j.cancel) null else Engine.rawError(e)
         } finally {
-            j.speed = 0; j.eta = null
-            tmp.deleteRecursively()
+            j.speed = 0; j.eta = null; j.note = null
+            // عند الفشل نُبقي الملفات الجزئية ليستأنف yt-dlp منها عند «إعادة المحاولة»
+            if (j.status == "done" || j.status == "canceled") tmp.deleteRecursively()
             save()
+            if (j.status == "done" || j.status == "error") Notifier.finished(App.instance, j.title, j.status == "done")
             pump()
         }
+    }
+
+    private var lastNotify = 0L
+
+    /** يُحدّث إشعار التقدّم (بحد أقصى مرة في الثانية). */
+    fun onProgress() {
+        val now = System.currentTimeMillis()
+        if (now - lastNotify < 1000) return
+        lastNotify = now
+        val active = jobs.values.filter { it.status == "downloading" || it.status == "processing" }
+        if (active.isEmpty()) return
+        Notifier.progress(App.instance, active.size, active.map { it.progress }.average().toInt())
     }
 
     private fun notifyActive() {

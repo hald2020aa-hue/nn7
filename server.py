@@ -273,7 +273,7 @@ def info():
         with yt_dlp.YoutubeDL(ydl_base()) as ydl:
             raw = ydl.extract_info(url, download=False)
     except Exception as e:
-        return jsonify(error=friendly_error(e)), 422
+        return jsonify(error=friendly_error(e), detail=str(e)[-1500:]), 422
     if raw.get("entries"):  # قائمة تشغيل → خذ أول عنصر
         raw = next((e for e in raw["entries"] if e), raw)
     data = summarize(raw)
@@ -299,7 +299,7 @@ def search():
         with yt_dlp.YoutubeDL(opts) as ydl:
             raw = ydl.extract_info(f"{SEARCH_PREFIX[src]}12:{q}", download=False)
     except Exception as e:
-        return jsonify(error=friendly_error(e)), 422
+        return jsonify(error=friendly_error(e), detail=str(e)[-1500:]), 422
     out = []
     for e in raw.get("entries") or []:
         if not e:
@@ -424,7 +424,7 @@ def run_job(job: dict):
         if job["_cancel"] or "DownloadCancelled" in type(e).__name__:
             job.update(status="canceled", error=None, speed=0, eta=None)
         else:
-            job.update(status="error", error=friendly_error(e), speed=0, eta=None)
+            job.update(status="error", error=friendly_error(e), detail=str(e)[-1500:], speed=0, eta=None)
     finally:
         save_jobs()
         pump()

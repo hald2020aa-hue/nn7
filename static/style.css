@@ -134,3 +134,10 @@ h3.sec{font-size:13px;font-weight:600;color:var(--muted);margin:22px 4px 10px;le
 
 @media (min-width:700px){.thumb{width:150px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* تفاصيل الأخطاء */
+.dbox{margin-top:8px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.link{color:var(--accent);font-size:12px;padding:2px 0;background:none}
+pre.detail{flex-basis:100%;margin:0;white-space:pre-wrap;word-break:break-all;text-align:left;font:11px/1.5 ui-monospace,Menlo,monospace;background:var(--card2);border-radius:10px;padding:10px;color:#cfcfd6;max-height:180px;overflow:auto;user-select:text}
+.err-text{color:var(--danger)}
+.row[hidden]{display:none}

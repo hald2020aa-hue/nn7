@@ -12,7 +12,21 @@ android {
         minSdk = 29          // Android 10+: حفظ الملفات عبر MediaStore بلا أذونات تخزين
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
+        // رقم الإيداع: يستخدمه التطبيق لمعرفة إن كان هناك إصدار أحدث في Releases
+        buildConfigField("String", "GIT_SHA", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "dev"}\"")
+    }
+
+    buildFeatures { buildConfig = true }
+
+    // مفتاح ثابت: تُثبَّت كل نسخة جديدة فوق القديمة دون حذفها (المفتاح للتجارب، وليس سرًّا)
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     // APK لكل معمارية (أصغر حجمًا) + APK شامل

@@ -13,7 +13,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /** خطأ يُعرض للمستخدم كما هو. */
-class UserError(message: String, val code: Int = 422) : Exception(message)
+class UserError(message: String, val code: Int = 422, val detail: String? = null) : Exception(message)
 
 /**
  * غلاف yt-dlp/ffmpeg. نتعمّد استخدام الواجهة الأضيق (execute + JSON الخام) ونحلّل
@@ -34,13 +34,19 @@ object Engine {
             } finally {
                 ready.countDown()
             }
+            if (initError == null) autoUpdate()
         }
     }
 
     val isReady: Boolean get() = ready.count == 0L && initError == null
     val error: String? get() = initError
 
+    @Volatile var updating = false
+    @Volatile private var versionCache: String? = null
+
     fun await() {
+        var waited = 0
+        while (updating && waited < 120) { Thread.sleep(500); waited++ }   // لا نبدأ عملًا أثناء استبدال ملفات المحرك
         if (!ready.await(180, TimeUnit.SECONDS)) throw UserError("المحرك ما زال قيد التهيئة، أعد المحاولة بعد لحظات", 503)
         initError?.let { throw UserError("تعذّرت تهيئة المحرك: $it", 500) }
     }
@@ -56,36 +62,70 @@ object Engine {
         return if (tbr != null && dur > 0) (tbr * 1000 / 8 * dur).toLong() else 0L
     }
 
+    private val ansi = Regex("\u001B\\[[0-9;]*m")
+
+    /** النص الخام للخطأ (يُعرض في «التفاصيل» ليسهل تشخيص المشكلة). */
+    fun rawError(e: Throwable): String =
+        (e.message ?: e.toString()).replace(ansi, "").trim().takeLast(1500)
+
     fun friendlyError(e: Throwable): String {
-        val msg = (e.message ?: e.toString()).replace(Regex("\u001B\\[[0-9;]*m"), "").replace(Regex("^ERROR:\\s*"), "").trim()
+        val msg = rawError(e).replace(Regex("^ERROR:\\s*"), "")
         val low = msg.lowercase()
         return when {
             "unsupported url" in low -> "هذا الرابط غير مدعوم أو لا يحتوي على وسائط قابلة للتنزيل"
-            "sign in" in low || "login" in low || "private" in low -> "المحتوى خاص أو يتطلب تسجيل الدخول"
             "drm" in low -> "المحتوى محمي بتقنية DRM ولا يمكن تنزيله"
-            "unable to download" in low || "urlopen error" in low || "timed out" in low || "name resolution" in low ->
-                "تعذّر الاتصال بالموقع، تحقق من الإنترنت ثم أعد المحاولة"
-            else -> msg.take(300).ifEmpty { "حدث خطأ غير معروف" }
+            "confirm you" in low && "bot" in low -> "الموقع يطلب التحقق أنك لست روبوتًا. جرّب لاحقًا أو حدّث المحرك"
+            "sign in" in low || "login" in low || "private video" in low || "members-only" in low -> "المحتوى خاص أو يتطلب تسجيل الدخول"
+            "age" in low && "restrict" in low -> "المحتوى مقيَّد بالعمر ويتطلب تسجيل الدخول"
+            "http error 403" in low || "forbidden" in low -> "رفض الموقع التنزيل (403). حدّث المحرك من الإعدادات ثم أعد المحاولة"
+            "http error 429" in low || "too many requests" in low -> "الموقع يحدّ من الطلبات مؤقتًا، أعد المحاولة بعد قليل"
+            "requested format is not available" in low || "no video formats" in low -> "الصيغة المطلوبة غير متاحة لهذا الفيديو، جرّب جودة أخرى"
+            "name resolution" in low || "network is unreachable" in low || "no address associated" in low || "failed to resolve" in low ->
+                "لا يوجد اتصال بالإنترنت"
+            "timed out" in low || "timeout" in low || "connection reset" in low || "connection aborted" in low ->
+                "انقطع الاتصال أو كان بطيئًا جدًا، أعد المحاولة"
+            "no space left" in low -> "لا توجد مساحة كافية على الهاتف"
+            else -> msg.take(240).ifEmpty { "حدث خطأ غير معروف" }
         }
     }
 
+    private fun userError(e: Throwable) = UserError(friendlyError(e), 422, rawError(e))
+
+    /** هل يستحق الخطأ محاولة بعميل يوتيوب مختلف؟ */
+    private fun retryable(e: Throwable): Boolean {
+        val l = rawError(e).lowercase()
+        return listOf("403", "forbidden", "unable to download", "sign in", "nsig", "n challenge", "requested format", "timed out", "no video formats", "confirm you")
+            .any { it in l }
+    }
+
+    /** عملاء يوتيوب البديلة؛ الفارغ = الإعداد الافتراضي. تُجرَّب بالترتيب عند الفشل. */
+    private val clients = listOf(null, "youtube:player_client=android_vr", "youtube:player_client=tv", "youtube:player_client=web_safari,mweb")
+
     private fun runJson(url: String, vararg extra: String): JSONObject {
         await()
-        val req = YoutubeDLRequest(url)
-        req.addOption("--dump-single-json")
-        req.addOption("--no-warnings")
-        req.addOption("--no-playlist")
-        req.addOption("--socket-timeout", "20")
-        req.addOption("--retries", "3")
-        for (x in extra) req.addOption(x)
-        val out = try {
-            YoutubeDL.getInstance().execute(req).out
-        } catch (e: Exception) {
-            throw UserError(friendlyError(e))
+        var last: Throwable? = null
+        for (client in clients) {
+            val req = YoutubeDLRequest(url)
+            req.addOption("--dump-single-json")
+            req.addOption("--no-warnings")
+            req.addOption("--no-playlist")
+            req.addOption("--socket-timeout", "20")
+            req.addOption("--retries", "3")
+            if (client != null) req.addOption("--extractor-args", client)
+            for (x in extra) req.addOption(x)
+            try {
+                val out = YoutubeDL.getInstance().execute(req).out
+                val i = out.indexOf('{')
+                if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
+                return JSONObject(out.substring(i))
+            } catch (e: UserError) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+                if (!retryable(e)) break
+            }
         }
-        val i = out.indexOf('{')
-        if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
-        return JSONObject(out.substring(i))
+        throw userError(last ?: RuntimeException("unknown"))
     }
 
     // ───────── معلومات الرابط ─────────
@@ -218,10 +258,47 @@ object Engine {
         return (v * mul).toLong()
     }
 
-    /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. */
+    /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. لا يمسح المجلد: yt-dlp يستأنف الملفات الجزئية. */
     fun download(job: Job, tmp: File): File {
         await()
-        tmp.deleteRecursively(); tmp.mkdirs()
+        tmp.mkdirs()
+        val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
+        var last: Throwable? = null
+        for ((attempt, client) in clients.withIndex()) {
+            if (job.cancel) throw CancelledException()
+            if (attempt > 0) { job.progress = 0.0; job.note = "محاولة بديلة ($attempt)…" }
+            val req = buildRequest(job, tmp)
+            if (client != null) req.addOption("--extractor-args", client)
+            var stream = 0
+            var lastPct = 0f
+            try {
+                YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
+                    if (job.cancel) return@execute
+                    // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
+                    if (progress + 30f < lastPct && stream + 1 < expected) stream++
+                    lastPct = progress
+                    val overall = (stream + progress / 100f) / expected
+                    job.progress = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
+                    job.speed = parseSpeed(line)
+                    job.eta = if (eta >= 0) eta else null
+                    job.note = null
+                    Jobs.onProgress()
+                }
+                if (job.cancel) throw CancelledException()
+                return findOutput(tmp)
+            } catch (e: CancelledException) {
+                throw e
+            } catch (e: Exception) {
+                if (job.cancel) throw CancelledException()
+                last = e
+                if (!retryable(e)) break
+                tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط مختلف = لا فائدة من الجزئي
+            }
+        }
+        throw userError(last ?: RuntimeException("unknown"))
+    }
+
+    private fun buildRequest(job: Job, tmp: File): YoutubeDLRequest {
         val req = YoutubeDLRequest(job.url)
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
@@ -230,9 +307,10 @@ object Engine {
         req.addOption("--embed-metadata")
         req.addOption("--concurrent-fragments", "4")
         req.addOption("--socket-timeout", "20")
-        req.addOption("--retries", "3")
+        req.addOption("--retries", "5")
+        req.addOption("--fragment-retries", "5")
+        if (Prefs.limitKbps > 0) req.addOption("--limit-rate", "${Prefs.limitKbps}K")
         req.addOption("-o", File(tmp, "%(title).100B [%(id).20B].%(ext)s").absolutePath)
-
         val p = job.option.split(":")
         if (p[0] == "a") {
             req.addOption("-f", if (p[1] == "m4a") "bestaudio[ext=m4a]/bestaudio/best" else "bestaudio/best")
@@ -244,32 +322,51 @@ object Engine {
             req.addOption("-f", if (h == "best") "bv*+ba/b" else "bv*[height<=$h][ext=mp4]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b")
             req.addOption("--merge-output-format", "mp4")
         }
+        return req
+    }
 
-        val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
-        var stream = 0
-        var lastPct = 0f
-        try {
-            YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
-                if (job.cancel) return@execute
-                // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
-                if (progress + 30f < lastPct && stream + 1 < expected) stream++
-                lastPct = progress
-                val overall = (stream + progress / 100f) / expected
-                job.progress = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
-                job.speed = parseSpeed(line)
-                job.eta = eta
-            }
-        } catch (e: Exception) {
-            if (job.cancel) throw CancelledException()
-            throw UserError(friendlyError(e))
-        }
-        if (job.cancel) throw CancelledException()
-
+    private fun findOutput(tmp: File): File {
         val ok = setOf("mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
         return tmp.listFiles()
             ?.filter { it.isFile && it.extension.lowercase() in ok && !Regex("""\.f\d+\.""").containsMatchIn(it.name) }
             ?.maxByOrNull { it.length() }
             ?: throw UserError("لم يُعثر على الملف الناتج")
+    }
+
+    /** إصدار yt-dlp الحالي (يُخزَّن مؤقتًا). */
+    fun version(): String {
+        versionCache?.let { return it }
+        if (!isReady) return ""
+        return try {
+            val req = YoutubeDLRequest(emptyList<String>())
+            req.addOption("--version")
+            YoutubeDL.getInstance().execute(req).out.trim().lineSequence().lastOrNull().orEmpty().also { versionCache = it }
+        } catch (_: Exception) { "" }
+    }
+
+    /** يجلب أحدث yt-dlp من GitHub. يرمي UserError عند الفشل. */
+    @Synchronized
+    fun update(): String {
+        await()
+        val before = version()
+        updating = true
+        try {
+            YoutubeDL.getInstance().updateYoutubeDL(App.instance)
+        } catch (e: Exception) {
+            throw UserError("تعذّر التحديث: " + friendlyError(e), 422, rawError(e))
+        } finally {
+            updating = false
+            versionCache = null
+        }
+        val after = version()
+        Prefs.lastEngineUpdate = System.currentTimeMillis()
+        return if (after.isNotEmpty() && after != before) "تم التحديث إلى $after" else "المحرك محدّث بالفعل ($after)"
+    }
+
+    /** تحديث صامت مرة كل ~12 ساعة عند بدء التطبيق. */
+    fun autoUpdate() {
+        if (System.currentTimeMillis() - Prefs.lastEngineUpdate < 12 * 3600 * 1000L) return
+        thread(name = "engine-update", isDaemon = true) { try { update() } catch (_: Exception) {} }
     }
 
     fun cancel(jobId: String) {

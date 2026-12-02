@@ -39,7 +39,7 @@ async function api(path, opts = {}) {
   try { r = await fetch(path, init); } catch { throw new Error("تعذّر الاتصال بالخادم"); }
   let data = {};
   try { data = await r.json(); } catch { /* غير JSON */ }
-  if (!r.ok) throw new Error(data.error || `خطأ ${r.status}`);
+  if (!r.ok) { const e = new Error(data.error || `خطأ ${r.status}`); e.detail = data.detail; throw e; }
   return data;
 }
 
@@ -57,10 +57,26 @@ const fmtDur = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
 };
-const fmtEta = (s) => (s == null ? "" : s >= 60 ? Math.ceil(s / 60) + " د" : s + " ث");
+const fmtEta = (s) => (s == null || s < 0 ? "" : s >= 60 ? Math.ceil(s / 60) + " د" : s + " ث");
 const fmtSpeed = (b) => (b ? LTR(fmtSize(b).replace(/[\u2066\u2069]/g, "") + "/s") : "");
 const extractUrl = (t) => (String(t || "").match(/https?:\/\/[^\s"'<>]+/i) || [null])[0];
 const isUrl = (t) => /^https?:\/\/\S+$/i.test(String(t).trim());
+
+async function copyText(t) {
+  try { if (NATIVE) window.GrabitNative.copy(t); else await navigator.clipboard.writeText(t); toast("تم النسخ ✓"); }
+  catch { toast("تعذّر النسخ"); }
+}
+/** صندوق «التفاصيل التقنية» القابل للطي مع زر نسخ؛ حالة الفتح تُحفظ عبر إعادة الرسم. */
+function detailEl(text, key) {
+  if (!text) return null;
+  const open = S.open.has(key);
+  const pre = el("pre", { class: "detail", text, dir: "ltr", hidden: !open });
+  const cp = el("button", { class: "link", text: "نسخ", hidden: !open, onclick: () => copyText(text) });
+  const tg = el("button", { class: "link", text: "التفاصيل التقنية", onclick: () => {
+    const o = pre.hidden; pre.hidden = !o; cp.hidden = !o; o ? S.open.add(key) : S.open.delete(key);
+  } });
+  return el("div", { class: "dbox" }, tg, cp, pre);
+}
 
 let toastTimer;
 function toast(msg, action) {
@@ -74,7 +90,7 @@ function toast(msg, action) {
 
 /* ───────── الحالة ───────── */
 const NATIVE = typeof window.GrabitNative !== "undefined"; // داخل تطبيق أندرويد
-const S = { settings: null, source: "youtube", filter: "all", files: [], jobs: [], view: "home", lastClip: "" };
+const S = { open: new Set(), _sig: "", settings: null, source: "youtube", filter: "all", files: [], jobs: [], view: "home", lastClip: "" };
 try { S.source = localStorage.getItem("src") || "youtube"; S.lastSel = localStorage.getItem("sel") || ""; } catch { /* ok */ }
 
 /* ───────── التنقل ───────── */
@@ -194,16 +210,19 @@ async function openSheet(url, preview) {
   const body = $("#sheet-body");
   $("#sheet").hidden = $("#sheet-bg").hidden = false;
   $("#sheet").scrollTop = 0;
-  body.replaceChildren(
-    preview ? head(preview) : null,
-    el("div", { class: "spin" }), el("div", { class: "empty", text: "جارٍ قراءة الرابط…", style: "padding-top:0" }));
+  const msg = el("div", { class: "empty", text: "جارٍ قراءة الرابط…", style: "padding-top:0" });
+  body.replaceChildren(...[preview ? head(preview) : null, el("div", { class: "spin" }), msg].filter(Boolean));
+  const slow = setTimeout(() => { if (my === sheetToken) msg.textContent = "ما زال يعمل… أول استخدام قد يستغرق حتى نصف دقيقة"; }, 8000);
   let info;
   try { info = await api(`/api/info?url=${encodeURIComponent(url)}`); }
   catch (err) {
+    clearTimeout(slow);
     if (my !== sheetToken) return;
-    return body.replaceChildren(el("div", { class: "err-box", text: err.message }),
-      el("button", { class: "btn ghost wide", text: "إغلاق", onclick: closeSheet }));
+    return body.replaceChildren(...[el("div", { class: "err-box", text: err.message }), detailEl(err.detail, "sheet"),
+      el("button", { class: "btn wide", text: "إعادة المحاولة", onclick: () => openSheet(url, preview) }),
+      el("button", { class: "btn ghost wide", text: "إغلاق", onclick: closeSheet })].filter(Boolean));
   }
+  clearTimeout(slow);
   if (my !== sheetToken) return;
   renderSheet(info);
 }
@@ -262,7 +281,7 @@ function renderSheet(info) {
 function jobCard(j) {
   const active = j.status === "downloading" || j.status === "processing" || j.status === "queued";
   const pct = Math.round(j.progress || 0);
-  const stText = { queued: "في الانتظار…", processing: "جارٍ المعالجة…", canceled: "أُلغي", error: j.error || "فشل",
+  const stText = j.note || { queued: "في الانتظار…", processing: "جارٍ المعالجة…", canceled: "أُلغي", error: j.error || "فشل",
     downloading: `${pct}%` }[j.status];
   const acts = [];
   if (active) acts.push(el("button", { text: "إلغاء", onclick: () => api(`/api/jobs/${j.id}/cancel`, { method: "POST" }).then(() => poll(true)) }));
@@ -277,16 +296,20 @@ function jobCard(j) {
     active ? el("div", { class: "bar" + (j.status === "processing" ? " proc" : "") }, el("div", { style: `width:${j.status === "processing" ? 100 : pct}%` })) : null,
     el("div", { class: "st" }, el("span", { class: j.status === "error" ? "err" : "", text: stText }),
       el("span", { text: j.status === "downloading" ? [fmtSpeed(j.speed), fmtEta(j.eta)].filter(Boolean).join(" • ") : "" })),
+    j.status === "error" ? detailEl(j.detail, "job-" + j.id) : null,
     acts.length ? el("div", { class: "actions" }, acts) : null);
 }
 
 function renderJobs() {
-  const live = S.jobs.filter((j) => ["queued", "downloading", "processing", "error", "canceled"].includes(j.status));
-  $("#active-jobs").replaceChildren(...live.map(jobCard));
   const n = S.jobs.filter((j) => ["queued", "downloading", "processing"].includes(j.status)).length;
   const b = $("#badge");
   b.hidden = !n;
   b.textContent = n;
+  const sig = JSON.stringify(S.jobs);
+  if (sig === S._sig) return;       // لا تعد بناء القائمة (يغلق العناصر المفتوحة) إن لم يتغير شيء
+  S._sig = sig;
+  const live = S.jobs.filter((j) => ["queued", "downloading", "processing", "error", "canceled"].includes(j.status));
+  $("#active-jobs").replaceChildren(...live.map(jobCard));
 }
 
 function renderFiles() {
@@ -361,7 +384,10 @@ async function loadSettingsView() {
     $("#s-height").value = String(s.video_height);
     $("#s-audio").value = s.audio_format;
     $("#s-par").value = String(s.max_parallel);
-    $("#st-engine").textContent = st.engine || "غير مثبت ✗";
+    $("#s-wifi").value = s.wifi_only ? "1" : "0";
+    $("#s-limit").value = String(s.limit_kbps || 0);
+    $("#st-engine").textContent = st.engine ||
+      (st.engine_state === "starting" ? "قيد التهيئة…" : st.engine_state ? "خطأ: " + st.engine_state : "غير مثبت ✗");
     $("#st-ffmpeg").textContent = st.ffmpeg ? "متوفر ✓" : "غير موجود ✗";
   } catch (e) { toast(e.message); }
 }
@@ -369,20 +395,29 @@ $("#s-save").onclick = async () => {
   try {
     S.settings = await api("/api/settings", { method: "POST", body: {
       ...(NATIVE ? {} : { download_dir: $("#s-dir").value }), default_kind: $("#s-kind").value, video_height: +$("#s-height").value,
-      audio_format: $("#s-audio").value, max_parallel: +$("#s-par").value } });
+      audio_format: $("#s-audio").value, max_parallel: +$("#s-par").value,
+      ...(NATIVE ? { wifi_only: $("#s-wifi").value === "1", limit_kbps: +$("#s-limit").value } : {}) } });
     S.lastSel = ""; try { localStorage.removeItem("sel"); } catch { /* ok */ }
     toast("تم الحفظ ✓");
   } catch (e) { toast(e.message); }
 };
 $("#s-update").onclick = async (e) => {
-  const b = e.currentTarget;
-  b.disabled = true; b.textContent = "جارٍ التحديث…";
-  try { toast((await api("/api/update-engine", { method: "POST" })).message); } catch (err) { toast(err.message); }
+  const b = e.currentTarget, out = $("#upd-msg");
+  b.disabled = true; b.textContent = "جارٍ التحديث… قد يستغرق دقيقة";
+  out.hidden = true; out.replaceChildren();
+  try {
+    toast((await api("/api/update-engine", { method: "POST" })).message);
+    loadSettingsView();
+  } catch (err) {
+    out.hidden = false;
+    out.replaceChildren(err.message, ...[detailEl(err.detail, "upd")].filter(Boolean));
+  }
   b.disabled = false; b.textContent = "تحديث المحرك (يصلح أعطال المواقع)";
 };
 
 /* ───────── جسر أندرويد ───────── */
 window.grabitOpen = (url) => { closePlayer(); show("home"); $("#q").value = url; openSheet(url); };
+window.grabitShow = (v) => show(v);
 window.grabitBack = () => {                       // true = استهلكت الواجهة زر الرجوع
   if (!$("#player").hidden) { closePlayer(); return true; }
   if (!$("#sheet").hidden) { closeSheet(); return true; }
@@ -400,6 +435,12 @@ window.grabitBack = () => {                       // true = استهلكت ال�
   const shared = extractUrl([p.get("url"), p.get("text"), p.get("title")].join(" "));
   if (p.has("token") || shared) history.replaceState(null, "", "/");
   poll();
+  $$(".native-only").forEach((r) => (r.hidden = !NATIVE));
+  if (NATIVE) api("/api/app-update").then((r) => {
+    if (!r.available) return;
+    $("#app-update").hidden = false;
+    $("#app-update-go").onclick = () => window.GrabitNative.openExternal(r.apk || r.url);
+  }).catch(() => {});
   if (shared) { $("#q").value = shared; openSheet(shared); } else checkClipboard();
   if (!NATIVE && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 })();

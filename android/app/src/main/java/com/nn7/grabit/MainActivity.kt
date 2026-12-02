@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var pageReady = false
     private var pendingUrl: String? = null
+    private var pendingLibrary = false
 
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringExtra("url")?.let { openInUi(it) }
@@ -33,6 +34,15 @@ class MainActivity : ComponentActivity() {
     /** الدوال المعروضة للواجهة. تُحمَّل فقط صفحاتنا المحلية داخل هذا الـ WebView. */
     inner class Bridge {
         @JavascriptInterface fun openBrowser(url: String) { runOnUiThread { launchBrowser(url) } }
+        @JavascriptInterface fun openExternal(url: String) {
+            runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} }
+        }
+        @JavascriptInterface fun copy(text: String) {
+            runOnUiThread {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Grabit", text))
+            }
+        }
         @JavascriptInterface fun clipboard(): String = try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
@@ -57,6 +67,7 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(v: WebView, url: String) {
                     pageReady = true
                     pendingUrl?.let { pendingUrl = null; openInUi(it) }
+                    if (pendingLibrary) { pendingLibrary = false; web.evaluateJavascript("window.grabitShow && window.grabitShow('library')", null) }
                 }
             }
         }
@@ -86,6 +97,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: Intent?) {
+        if (i?.getBooleanExtra("open_library", false) == true) {
+            i.removeExtra("open_library")
+            if (pageReady) web.evaluateJavascript("window.grabitShow && window.grabitShow('library')", null)
+            else pendingLibrary = true
+            return
+        }
         if (i?.action != Intent.ACTION_SEND) return
         val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
         Regex("https?://[^\\s\"'<>]+").find(text)?.value?.let { openInUi(it) }
