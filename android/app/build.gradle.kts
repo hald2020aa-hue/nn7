@@ -42,7 +42,10 @@ android {
     }
 
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false            // بلا R8: مكتبة yt-dlp تعتمد على الانعكاس
+            signingConfig = signingConfigs.getByName("debug")   // مفتاح الاختبار نفسه ليُثبَّت فوق النسخة الحالية
+        }
     }
 
     compileOptions {

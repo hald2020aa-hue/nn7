@@ -26,6 +26,12 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
+      - name: Build release APKs
+        id: release_build
+        continue-on-error: true
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build-release.log"
+
       - name: Surface compiler errors
         if: failure()
         run: |
@@ -37,13 +43,19 @@ jobs:
           name: grabit-apk
           path: android/app/build/outputs/apk/debug/*.apk
 
+      - uses: actions/upload-artifact@v4
+        if: steps.release_build.outcome == 'success'
+        with:
+          name: sss-rocket-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+
       - name: Publish to Releases (nightly)
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete nightly --cleanup-tag -y || true
-          gh release create nightly android/app/build/outputs/apk/debug/*.apk \
+          gh release create nightly android/app/build/outputs/apk/debug/*.apk $(ls android/app/build/outputs/apk/release/*arm64-v8a*.apk 2>/dev/null) \
             --prerelease --target "$GITHUB_SHA" \
             --title "صاروخ SSS (SSS ROCKET) — آخر بناء" \
             --notes "ملفات APK تجريبية. على أغلب الهواتف الحديثة نزّل ملف arm64-v8a. التثبيت يتطلب السماح بالتثبيت من مصادر غير معروفة. sha:${GITHUB_SHA::7}"
