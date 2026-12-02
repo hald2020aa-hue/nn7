@@ -30,7 +30,7 @@ import androidx.activity.OnBackPressedCallback
 class BrowserActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var urlBox: EditText
-    private lateinit var progress: ProgressBar
+    private lateinit var loadBar: ProgressBar
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -60,7 +60,7 @@ class BrowserActivity : ComponentActivity() {
             addView(close, LinearLayout.LayoutParams(-2, dp(44)))
             addView(urlBox, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
+        loadBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
         web = WebView(this).apply {
             setBackgroundColor(bg)
             settings.javaScriptEnabled = true
@@ -77,8 +77,8 @@ class BrowserActivity : ComponentActivity() {
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(v: WebView, p: Int) {
-                    progress.progress = p
-                    progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
+                    loadBar.loadBar = p
+                    loadBar.visibility = if (p in 1..99) View.VISIBLE else View.GONE
                 }
             }
         }
@@ -91,7 +91,7 @@ class BrowserActivity : ComponentActivity() {
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(bg)
-            addView(bar); addView(progress, LinearLayout.LayoutParams(-1, dp(3))); addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(bar); addView(loadBar, LinearLayout.LayoutParams(-1, dp(3))); addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val root = FrameLayout(this).apply {
             addView(col, FrameLayout.LayoutParams(-1, -1))
