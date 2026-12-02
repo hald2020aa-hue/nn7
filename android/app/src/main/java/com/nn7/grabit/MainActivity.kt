@@ -34,6 +34,18 @@ class MainActivity : ComponentActivity() {
     /** الدوال المعروضة للواجهة. تُحمَّل فقط صفحاتنا المحلية داخل هذا الـ WebView. */
     inner class Bridge {
         @JavascriptInterface fun openBrowser(url: String) { runOnUiThread { launchBrowser(url) } }
+        @JavascriptInterface fun setBars(color: String) {
+            runOnUiThread {
+                try {
+                    val c = Color.parseColor(color)
+                    window.statusBarColor = c; window.navigationBarColor = c; web.setBackgroundColor(c)
+                } catch (_: Exception) {}
+            }
+        }
+        @JavascriptInterface fun toast(msg: String) {
+            runOnUiThread { android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show() }
+        }
+        @JavascriptInterface fun finish() {}
         @JavascriptInterface fun openExternal(url: String) {
             runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} }
         }
@@ -52,8 +64,10 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val th = Themes.get(Prefs.theme)
+        window.statusBarColor = th.bg; window.navigationBarColor = th.bg
         web = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#0E0E10"))
+            setBackgroundColor(th.bg)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false

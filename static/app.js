@@ -90,6 +90,19 @@ function toast(msg, action) {
 
 /* ───────── الحالة ───────── */
 const NATIVE = typeof window.GrabitNative !== "undefined"; // داخل تطبيق أندرويد
+const QUICK = NATIVE && new URLSearchParams(location.search).get("quick") === "1"; // نافذة تنزيل فوق تطبيق آخر
+if (QUICK) document.documentElement.classList.add("quick");
+
+/* ───────── الثيمات ───────── */
+const THEME_BG = { neon: "#050305", amoled: "#000000", classic: "#0e0e10" };
+function applyTheme(t) {
+  if (!THEME_BG[t]) t = "neon";
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.content = THEME_BG[t];
+  if (NATIVE && window.GrabitNative.setBars) try { window.GrabitNative.setBars(THEME_BG[t]); } catch { /* ok */ }
+  document.querySelectorAll("#themes .theme-btn").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
+}
 const S = { open: new Set(), _sig: "", settings: null, source: "youtube", filter: "all", files: [], jobs: [], view: "home", lastClip: "" };
 try { S.source = localStorage.getItem("src") || "youtube"; S.lastSel = localStorage.getItem("sel") || ""; } catch { /* ok */ }
 
@@ -189,7 +202,10 @@ $("#clip-go").onclick = () => { $("#clip-banner").hidden = true; openSheet(S.las
 
 /* ───────── ورقة اختيار الصيغة ───────── */
 let sheetToken = 0;
-function closeSheet() { $("#sheet").hidden = $("#sheet-bg").hidden = true; sheetToken++; }
+function closeSheet() {
+  $("#sheet").hidden = $("#sheet-bg").hidden = true; sheetToken++;
+  if (QUICK) window.GrabitNative.finish();
+}
 $("#sheet-bg").addEventListener("click", closeSheet);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSheet(); closePlayer(); } });
 
@@ -269,12 +285,19 @@ function renderSheet(info) {
       await api("/api/download", { method: "POST", body: { url: info.url, option: sel } });
       S.lastSel = sel;
       try { localStorage.setItem("sel", sel); } catch { /* ok */ }
+      if (QUICK) {                         // نبقى في التطبيق المصدر: إشعار قصير ثم إغلاق النافذة
+        sheetToken++; $("#sheet").hidden = $("#sheet-bg").hidden = true;
+        window.GrabitNative.toast("بدأ التنزيل ✓ — تابعه من إشعار Grabit");
+        setTimeout(() => window.GrabitNative.finish(), 350);
+        return;
+      }
       closeSheet();
       toast("بدأ التنزيل", { label: "عرض", fn: () => show("library") });
       poll(true);
     } catch (err) { toast(err.message); btn.disabled = false; }
   };
-  body.replaceChildren(head(info), list, el("div", { class: "sh-actions" }, btn));
+  body.replaceChildren(...[QUICK ? el("div", { class: "sh-label", text: "تنزيل بصيغة" }) : null, head(info), list,
+    el("div", { class: "sh-actions" }, btn)].filter(Boolean));
 }
 
 /* ───────── التنزيلات الجارية + المكتبة ───────── */
@@ -384,6 +407,7 @@ async function loadSettingsView() {
     $("#s-height").value = String(s.video_height);
     $("#s-audio").value = s.audio_format;
     $("#s-par").value = String(s.max_parallel);
+    applyTheme(s.theme);
     $("#s-wifi").value = s.wifi_only ? "1" : "0";
     $("#s-limit").value = String(s.limit_kbps || 0);
     $("#st-engine").textContent = st.engine ||
@@ -391,6 +415,10 @@ async function loadSettingsView() {
     $("#st-ffmpeg").textContent = st.ffmpeg ? "متوفر ✓" : "غير موجود ✗";
   } catch (e) { toast(e.message); }
 }
+$$("#themes .theme-btn").forEach((b) => b.addEventListener("click", async () => {
+  applyTheme(b.dataset.t);
+  try { S.settings = await api("/api/settings", { method: "POST", body: { theme: b.dataset.t } }); } catch (e) { toast(e.message); }
+}));
 $("#s-save").onclick = async () => {
   try {
     S.settings = await api("/api/settings", { method: "POST", body: {
@@ -434,6 +462,16 @@ window.grabitBack = () => {                       // true = استهلكت ال�
   const p = new URLSearchParams(location.search);
   const shared = extractUrl([p.get("url"), p.get("text"), p.get("title")].join(" "));
   if (p.has("token") || shared) history.replaceState(null, "", "/");
+  applyTheme(S.settings && S.settings.theme || document.documentElement.dataset.theme);
+  if (QUICK) {
+    const go = (u) => (u ? openSheet(u) : (window.GrabitNative.toast("لا يوجد رابط في الحافظة"), window.GrabitNative.finish()));
+    if (p.get("url")) go(p.get("url"));
+    else {                                  // وضع «الرابط المنسوخ»: الحافظة تُقرأ بعد أن تأخذ النافذة التركيز
+      const read = () => extractUrl(window.GrabitNative.clipboard());
+      setTimeout(() => go(read()), 350);
+    }
+    return;
+  }
   poll();
   $$(".native-only").forEach((r) => (r.hidden = !NATIVE));
   if (NATIVE) api("/api/app-update").then((r) => {

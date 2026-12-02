@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste_download"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_short"
+        android:shortcutLongLabel="@string/sc_long">
+        <intent
+            android:action="com.nn7.grabit.PASTE"
+            android:targetPackage="com.nn7.grabit"
+            android:targetClass="com.nn7.grabit.QuickActivity" />
+    </shortcut>
+</shortcuts>

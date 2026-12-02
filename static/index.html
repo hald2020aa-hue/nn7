@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="neon">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -16,6 +16,7 @@
   <section id="view-home" class="view active">
     <div class="home-top">
       <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#f6b900"/><path d="M32 14v22m0 0-10-10m10 10 10-10M18 46h28" fill="none" stroke="#1a1400" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Grabit</span></div>
+      <p class="tagline">حمّل الفيديو والموسيقى من أي موقع</p>
       <form id="search-form" class="searchbar" autocomplete="off">
         <button class="go" type="submit" aria-label="بحث"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
         <input id="q" type="search" inputmode="url" enterkeyhint="search" placeholder="ابحث أو الصق رابط الفيديو" dir="auto">
@@ -58,6 +59,23 @@
   <!-- ═════ الإعدادات ═════ -->
   <section id="view-settings" class="view">
     <header class="page-head"><h1>الإعدادات</h1></header>
+    <h3 class="sec">المظهر</h3>
+    <div class="themes" id="themes">
+      <button class="theme-btn" data-t="neon" aria-pressed="false" style="--p-bg:#050305;--p-card:#1a0d13;--p-ac:linear-gradient(135deg,#ff2a55,#ff6a3d);--p-glow:rgba(255,42,85,.8);--p-fx:radial-gradient(90% 40% at 50% 0%,rgba(255,42,85,.35),transparent 70%)"><span class="sw"><i></i><u></u></span>أحمر نيون</button>
+      <button class="theme-btn" data-t="amoled" aria-pressed="false" style="--p-bg:#000;--p-card:#161616;--p-ac:#fff"><span class="sw"><i></i><u></u></span>أسود كامل</button>
+      <button class="theme-btn" data-t="classic" aria-pressed="false" style="--p-bg:#0e0e10;--p-card:#202025;--p-ac:#f6b900"><span class="sw"><i></i><u></u></span>أسود وأصفر</button>
+    </div>
+
+    <div class="native-only" hidden>
+      <h3 class="sec">التنزيل من خارج التطبيق</h3>
+      <ul class="guide">
+        <li><b>مشاركة:</b> في أي تطبيق (يوتيوب، فيسبوك…) اضغط «مشاركة» ثم اختر <b>Grabit</b> — تظهر نافذة التنزيل فوق التطبيق دون فتح Grabit.</li>
+        <li><b>تحديد نص:</b> حدّد رابطًا في أي مكان واختر <b>Grabit</b> من قائمة التحديد.</li>
+        <li><b>الرابط المنسوخ:</b> انسخ الرابط ثم اضغط مطوّلًا على أيقونة Grabit واختر <b>تنزيل الرابط المنسوخ</b>.</li>
+        <li><b>الإعدادات السريعة:</b> أضف بلاطة <b>تنزيل الرابط</b> إلى لوحة الإعدادات السريعة (قلم التعديل) لتنزيل ما نسخته بضغطة واحدة.</li>
+      </ul>
+    </div>
+
     <h3 class="sec">التنزيل</h3>
     <div class="card list">
       <label class="row"><span>مجلد التنزيل</span><input id="s-dir" type="text" dir="ltr"></label>

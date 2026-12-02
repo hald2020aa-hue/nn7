@@ -37,8 +37,10 @@ class BrowserActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bg = Color.parseColor("#0E0E10")
-        val accent = Color.parseColor("#F6B900")
+        val th = Themes.get(Prefs.theme)
+        val bg = th.bg
+        val accent = th.accent
+        window.statusBarColor = bg; window.navigationBarColor = bg
 
         val close = TextView(this).apply {
             text = "✕"; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
@@ -48,7 +50,7 @@ class BrowserActivity : ComponentActivity() {
             setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); hint = "ابحث أو اكتب عنوان موقع"
             textDirection = View.TEXT_DIRECTION_LTR; textSize = 14f; imeOptions = EditorInfo.IME_ACTION_GO
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            background = GradientDrawable().apply { setColor(Color.parseColor("#1F1F24")); cornerRadius = dp(22).toFloat() }
+            background = GradientDrawable().apply { setColor(th.card); cornerRadius = dp(22).toFloat() }
             setPadding(dp(16), 0, dp(16), 0)
             setOnEditorActionListener { v, id, ev ->
                 if (id == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { go(v.text.toString()); true } else false
@@ -83,7 +85,7 @@ class BrowserActivity : ComponentActivity() {
             }
         }
         val fab = TextView(this).apply {
-            text = "⬇  تنزيل"; textSize = 16f; setTextColor(Color.parseColor("#1A1400")); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            text = "⬇  تنزيل"; textSize = 16f; setTextColor(th.ink); typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER; setPadding(dp(22), dp(13), dp(22), dp(13)); elevation = dp(8).toFloat()
             background = GradientDrawable().apply { setColor(accent); cornerRadius = dp(30).toFloat() }
             setOnClickListener { sendBack() }

@@ -49,6 +49,15 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
         else -> "application/octet-stream"
     }
 
+    /** نحقن الثيم المحفوظ في <html> لتفادي وميض ثيم خاطئ قبل تحميل JavaScript. */
+    private fun indexPage(): Response {
+        val html = ctx.assets.open("index.html").bufferedReader().use { it.readText() }
+        val themed = Regex("data-theme=\"[a-z]+\"").replaceFirst(html, "data-theme=\"${Prefs.theme}\"")
+        val r = newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", themed)
+        r.addHeader("Cache-Control", "no-store")
+        return r
+    }
+
     private fun asset(name: String): Response {
         if (name.contains("..") || name.startsWith("/")) return err("غير موجود", 404)
         return try {
@@ -90,7 +99,7 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
         val q = session.parameters
 
         // ── الواجهة ──
-        if (get && uri == "/") return asset("index.html")
+        if (get && uri == "/") return indexPage()
         if (get && uri.startsWith("/static/")) return asset(uri.removePrefix("/static/"))
         if (get && uri == "/sw.js") return asset("sw.js")
         if (get && uri == "/manifest.webmanifest") return asset("manifest.webmanifest")
@@ -181,7 +190,8 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
 
     companion object {
         fun create(ctx: Context): LocalServer {
-            val port = ServerSocket(0).use { it.localPort }
+            // منفذ ثابت قدر الإمكان كي يبقى localStorage (اختياراتك الأخيرة) بين مرات التشغيل
+            val port = try { ServerSocket(38417).use { it.localPort } } catch (_: Exception) { ServerSocket(0).use { it.localPort } }
             val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
             val token = android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
             return LocalServer(ctx, port, token)

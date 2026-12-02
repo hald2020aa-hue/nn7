@@ -123,6 +123,12 @@ class T(unittest.TestCase):
         self.assertNotEqual(r.json["audio_format"], "wav")
         self.c.post("/api/settings", json={"default_kind": "video"})
 
+    def test_10b_theme(self):
+        r = self.c.post("/api/settings", json={"theme": "amoled"}); self.assertEqual(r.json["theme"], "amoled")
+        self.assertIn('data-theme="amoled"', self.c.get("/").get_data(as_text=True))
+        self.assertEqual(self.c.post("/api/settings", json={"theme": "<script>"}).json["theme"], "amoled")
+        self.c.post("/api/settings", json={"theme": "neon"})
+
     def test_11_token_guard(self):
         server.STATE["token"] = "sekret"
         try:

@@ -21,6 +21,9 @@ object Prefs {
         get() = sp.getInt("max_parallel", 2)
         set(v) = sp.edit().putInt("max_parallel", v).apply()
 
+    var theme: String
+        get() = sp.getString("theme", "neon")!!
+        set(v) = sp.edit().putString("theme", v).apply()
     var wifiOnly: Boolean
         get() = sp.getBoolean("wifi_only", false)
         set(v) = sp.edit().putBoolean("wifi_only", v).apply()
@@ -33,7 +36,7 @@ object Prefs {
 
     fun toJson(): JSONObject = JSONObject().put("download_dir", DIR).put("default_kind", defaultKind)
         .put("video_height", videoHeight).put("audio_format", audioFormat).put("max_parallel", maxParallel)
-        .put("wifi_only", wifiOnly).put("limit_kbps", limitKbps)
+        .put("theme", theme).put("wifi_only", wifiOnly).put("limit_kbps", limitKbps)
 
     fun update(b: JSONObject) {
         if (b.optString("default_kind") in setOf("video", "audio")) defaultKind = b.getString("default_kind")
@@ -42,6 +45,7 @@ object Prefs {
         if (b.optString("audio_format") in setOf("m4a", "mp3:128", "mp3:192", "mp3:320")) audioFormat = b.getString("audio_format")
         val p = b.optInt("max_parallel", -1)
         if (p in 1..5) maxParallel = p
+        if (b.optString("theme") in setOf("neon", "amoled", "classic")) theme = b.getString("theme")
         if (b.has("wifi_only")) wifiOnly = b.optBoolean("wifi_only")
         val l = b.optInt("limit_kbps", -1)
         if (l in 0..100000) limitKbps = l

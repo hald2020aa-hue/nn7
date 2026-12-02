@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_short">تنزيل المنسوخ</string>
+    <string name="sc_long">تنزيل الرابط المنسوخ</string>
+    <string name="tile_label">تنزيل الرابط</string>
+</resources>

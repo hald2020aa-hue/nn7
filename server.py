@@ -40,6 +40,7 @@ DEFAULTS = {
     "video_height": 720,
     "audio_format": "mp3:192",    # m4a | mp3:128 | mp3:192 | mp3:320
     "max_parallel": 2,
+    "theme": "neon",              # neon | amoled | classic
 }
 
 app = Flask(__name__, static_folder=None)
@@ -232,7 +233,13 @@ def set_cookie(resp):
 # ───────────────────────── واجهة الويب ─────────────────────────
 @app.get("/")
 def index():
-    return send_from_directory(STATIC, "index.html", max_age=0)
+    # نحقن الثيم المحفوظ في <html> لتفادي وميض ثيم خاطئ قبل تحميل JavaScript
+    html = (STATIC / "index.html").read_text("utf-8")
+    html = re.sub(r'data-theme="[a-z]+"', f'data-theme="{SETTINGS.get("theme", "neon")}"', html, count=1)
+    r = make_response(html)
+    r.headers["Content-Type"] = "text/html; charset=utf-8"
+    r.headers["Cache-Control"] = "no-store"
+    return r
 
 
 @app.get("/static/<path:name>")
@@ -541,6 +548,8 @@ def set_settings():
         new["video_height"] = int(b["video_height"])
     if b.get("audio_format") in ("m4a", "mp3:128", "mp3:192", "mp3:320"):
         new["audio_format"] = b["audio_format"]
+    if b.get("theme") in ("neon", "amoled", "classic"):
+        new["theme"] = b["theme"]
     if str(b.get("max_parallel", "")).isdigit() and 1 <= int(b["max_parallel"]) <= 5:
         new["max_parallel"] = int(b["max_parallel"])
     SETTINGS.update(new)
