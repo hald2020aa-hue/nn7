@@ -31,10 +31,22 @@ python server.py          # المجلد الافتراضي: ~/Downloads/Grabit 
 افتح `http://localhost:8787` في Chrome ← ⋮ ← **تثبيت التطبيق / إضافة إلى الشاشة الرئيسية**.
 بعد ذلك يظهر Grabit في قائمة «مشاركة» لأي تطبيق (يوتيوب، فيسبوك، X…).
 
+## تطبيق أندرويد (APK) — بلا Termux
+يُبنى تلقائيًا على GitHub Actions عند كل تعديل ويُنشر في
+[Releases ← nightly](https://github.com/hald2020aa-hue/nn7/releases/tag/nightly).
+- هاتف حديث (64-bit): نزّل `app-arm64-v8a-debug.apk` (≈60MB). الهواتف القديمة: `armeabi-v7a`. الشامل `universal` (≈200MB) يعمل على الجميع.
+- فعّل «التثبيت من مصادر غير معروفة» ثم ثبّت الملف. يتطلب Android 10+.
+- المحرك (yt-dlp + ffmpeg) مضمَّن داخل التطبيق، والملفات تُحفظ في **التنزيلات/Grabit**.
+- **المتصفح الداخلي:** اضغط أي موقع في الشاشة الرئيسية ← تصفّح ← زر «⬇ تنزيل» العائم يلتقط رابط الصفحة.
+- **المشاركة:** من أي تطبيق اختر مشاركة ← Grabit.
+- الكود في `android/` (Kotlin)، ويعيد استخدام واجهة `static/` نفسها عبر خادم محلي داخل التطبيق يطابق `server.py`.
+- النسخة تجريبية (توقيع debug)، ولم تُختبر بعد على جهاز حقيقي.
+
 ## البنية
 ```
 server.py            خادم Flask: /api/info /api/search /api/download /api/jobs /api/files /api/settings
 static/              الواجهة: index.html, style.css, app.js, sw.js, manifest.webmanifest
+android/             تطبيق أندرويد (Kotlin) + Gradle
 tests/               test_api.py (12 اختبارًا)، fake_yt_dlp.py (محرك وهمي)، run_demo.py
 ```
 تشغيل الاختبارات (بلا شبكة): `python tests/test_api.py`
