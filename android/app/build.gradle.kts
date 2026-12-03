@@ -71,4 +71,7 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdl")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdl")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // org.json الحقيقي لاختبارات JVM (النسخة المدمجة في android.jar مجرد stubs)
 }

@@ -2,6 +2,7 @@ package com.nn7.grabit
 
 import android.content.Context
 import fi.iki.elonen.NanoHTTPD
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.ServerSocket
 import java.net.URLDecoder
@@ -112,7 +113,13 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
             .put("app", "SSS ROCKET").put("version", BuildConfig.VERSION_NAME).put("build", BuildConfig.GIT_SHA))
 
         // ── معلومات وبحث ──
-        if (get && uri == "/api/info") return json(Engine.info(cleanUrl(q["url"]?.firstOrNull())))
+        if (get && uri == "/api/info") {
+            val u = cleanUrl(q["url"]?.firstOrNull())
+            // نسخة من الكاش + حالة Cookies لهذا الموقع (بلا قيم) + اسم الموقع
+            val o = JSONObject(Engine.info(u).toString())
+            o.put("cookies", Cookies.statusFor(u)).put("site_name", Share.siteName(u))
+            return json(o)
+        }
         if (get && uri == "/api/search") {
             val text = q["q"]?.firstOrNull()?.trim().orEmpty()
             if (text.isEmpty()) return err("طلب بحث غير صالح")
@@ -125,7 +132,18 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
             val url = cleanUrl(b.optString("url"))
             val option = b.optString("option")
             if (!Engine.validOption(option)) return err("خيار تنزيل غير صالح")
-            return json(JSONObject().put("id", Jobs.add(url, option).id), Response.Status.CREATED)
+            val dup = Jobs.findActive(url, option)
+            if (dup != null) return json(JSONObject().put("id", dup.id).put("duplicate", true))
+            return json(JSONObject().put("id", Jobs.add(url, option).id).put("duplicate", false), Response.Status.CREATED)
+        }
+        if (post && uri == "/api/jobs/resume-all") return json(JSONObject().put("count", Jobs.resumeAll()))
+        if (post && uri == "/api/links") {
+            // يستخرج الروابط الصالحة من نص مشاركة (مع إزالة التكرار) ويُرجع اسم الموقع لكل رابط
+            val b = body(session)
+            val urls = Share.extractUrls(listOf(b.optString("text"), b.optString("subject")))
+            val a = JSONArray()
+            for (u in urls) a.put(JSONObject().put("url", u).put("site", Share.siteName(u)))
+            return json(JSONObject().put("links", a))
         }
         if (get && uri == "/api/jobs") return json(JSONObject().put("jobs", Jobs.list()))
         Regex("^/api/jobs/([0-9a-f]+)(/cancel|/retry|/pause|/resume)?$").find(uri)?.let { m ->
@@ -141,6 +159,40 @@ class LocalServer(private val ctx: Context, port: Int, val token: String) : Nano
                     return if (Jobs.retry(id)) json(JSONObject().put("ok", true)) else err("لا يمكن إعادة هذه المهمة")
                 del && m.groupValues[2].isEmpty() ->
                     return if (Jobs.remove(id)) json(JSONObject().put("ok", true)) else err("أوقف التنزيل أولًا")
+            }
+        }
+
+        // ── Cookies ──
+        if (get && uri == "/api/cookies") return json(JSONObject().put("enabled", Prefs.cookiesEnabled).put("items", Cookies.list()))
+        if (get && uri == "/api/cookies/status") return json(Cookies.statusFor(cleanUrl(q["url"]?.firstOrNull())))
+        if (post && uri == "/api/cookies") {
+            val b = body(session)
+            val r = if (b.optString("mode") == "manual")
+                Cookies.importManual(b.optString("url"), b.optString("text"), b.optString("label").ifEmpty { null }, "manual", b.optBoolean("private"))
+            else Cookies.importText(b.optString("text"), b.optString("source").ifEmpty { "file" }, b.optString("label").ifEmpty { null }, b.optBoolean("private"))
+            return json(r, Response.Status.CREATED)
+        }
+        if (post && uri == "/api/cookies/enabled") { Prefs.cookiesEnabled = body(session).optBoolean("enabled", true); return json(JSONObject().put("enabled", Prefs.cookiesEnabled)) }
+        if (post && uri == "/api/cookies/all-enabled") { Cookies.setAllEnabled(body(session).optBoolean("enabled", true)); return json(JSONObject().put("items", Cookies.list())) }
+        if (post && uri == "/api/cookies/delete") {
+            val ids = body(session).optJSONArray("ids")
+            Cookies.delete((0 until (ids?.length() ?: 0)).map { ids!!.getString(it) })
+            return json(JSONObject().put("ok", true))
+        }
+        if (del && uri == "/api/cookies") { Cookies.deleteAll(); return json(JSONObject().put("ok", true)) }
+        if (post && uri == "/api/cookies/export") {
+            val ids = body(session).optJSONArray("ids")
+            val l = if (ids == null) Cookies.allIds() else (0 until ids.length()).map { ids.getString(it) }
+            return json(JSONObject().put("text", Cookies.export(l)).put("filename", "sss-cookies.txt"))
+        }
+        Regex("^/api/cookies/([0-9a-f]{12})(/toggle|/replace|/rename)?$").find(uri)?.let { m ->
+            val id = m.groupValues[1]
+            when {
+                get && m.groupValues[2].isEmpty() -> return json(Cookies.get(id))
+                del && m.groupValues[2].isEmpty() -> { Cookies.delete(listOf(id)); return json(JSONObject().put("ok", true)) }
+                post && m.groupValues[2] == "/toggle" -> { Cookies.setEnabled(id, body(session).optBoolean("enabled", true)); return json(Cookies.get(id)) }
+                post && m.groupValues[2] == "/replace" -> return json(Cookies.replace(id, body(session).optString("text")))
+                post && m.groupValues[2] == "/rename" -> { Cookies.rename(id, body(session).optString("label")); return json(Cookies.get(id)) }
             }
         }
 

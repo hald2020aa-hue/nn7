@@ -31,6 +31,8 @@ class BrowserActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var urlBox: EditText
     private lateinit var loadBar: ProgressBar
+    private var cookieMode = false     // وضع «تسجيل الدخول وحفظ الجلسة»
+    private var privateMode = false    // جلسة خاصة: تُمسح كوكيز هذا المتصفح قبل البدء وبعد الحفظ
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -38,6 +40,9 @@ class BrowserActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val th = Themes.get(Prefs.theme)
+        cookieMode = intent.getBooleanExtra("cookie_login", false)
+        privateMode = cookieMode && intent.getBooleanExtra("private", false)
+        if (privateMode) CookieManager.getInstance().removeAllCookies(null)
         val bg = th.bg
         val accent = th.accent
         window.statusBarColor = bg; window.navigationBarColor = bg
@@ -85,10 +90,10 @@ class BrowserActivity : ComponentActivity() {
             }
         }
         val fab = TextView(this).apply {
-            text = "⬇  تنزيل"; textSize = 16f; setTextColor(th.ink); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            text = if (cookieMode) "💾  حفظ الجلسة" else "⬇  تنزيل"; textSize = 16f; setTextColor(th.ink); typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER; setPadding(dp(22), dp(13), dp(22), dp(13)); elevation = dp(8).toFloat()
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(accent, if (Prefs.theme == "neon") Color.parseColor("#B026FF") else accent)).apply { cornerRadius = dp(30).toFloat() }
-            setOnClickListener { sendBack() }
+            setOnClickListener { if (cookieMode) saveSession() else sendBack() }
         }
 
         val col = LinearLayout(this).apply {
@@ -119,6 +124,32 @@ class BrowserActivity : ComponentActivity() {
         web.requestFocus()
     }
 
+    /** يلتقط جلسة هذا المتصفح الداخلي فقط (لا يقرأ أي تطبيق آخر) ويحفظها مشفّرة لموقع الصفحة. */
+    private fun saveSession() {
+        val u = web.url
+        val host = if (u != null && u.startsWith("http")) Share.host(u) else null
+        if (u == null || host == null) { Toast.makeText(this, "افتح صفحة الموقع بعد تسجيل الدخول أولًا", Toast.LENGTH_SHORT).show(); return }
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val parts = LinkedHashMap<String, String>()
+        for (src in listOf(u, "https://" + CookieFile.siteKey(host) + "/", "https://www." + CookieFile.siteKey(host) + "/")) {
+            cm.getCookie(src)?.split(';')?.forEach { kv ->
+                val t = kv.trim(); val i = t.indexOf('=')
+                if (i > 0) parts.putIfAbsent(t.substring(0, i), t)
+            }
+        }
+        if (parts.isEmpty()) { Toast.makeText(this, "لا توجد جلسة لهذا الموقع. سجّل الدخول أولًا", Toast.LENGTH_LONG).show(); return }
+        try {
+            val r = Cookies.importManual("https://$host", parts.values.joinToString("; "), host, "webview", privateMode)
+            if (privateMode) cm.removeAllCookies(null)
+            Toast.makeText(this, "تم حفظ جلسة ${CookieFile.siteKey(host)} (${r.optInt("count")} cookie) مشفّرة", Toast.LENGTH_LONG).show()
+            setResult(RESULT_OK, Intent().putExtra("cookies_saved", true))
+            finish()
+        } catch (e: UserError) {
+            Toast.makeText(this, e.message ?: "تعذّر الحفظ", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun sendBack() {
         val u = web.url
         if (u.isNullOrBlank() || !u.startsWith("http")) { Toast.makeText(this, "افتح صفحة الفيديو أولًا", Toast.LENGTH_SHORT).show(); return }
@@ -127,6 +158,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (privateMode) CookieManager.getInstance().removeAllCookies(null)
         (web.parent as? android.view.ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()

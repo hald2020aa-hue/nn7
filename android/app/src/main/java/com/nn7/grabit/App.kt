@@ -13,6 +13,7 @@ class App : Application() {
         Notifier.clearStale(this)
         Jobs.load(this)
         Engine.start(this)
+        Jobs.start(this)        // مراقبة الشبكة + استئناف المهام المستعادة
         server = LocalServer.create(this).also { it.start(5000, false) }
     }
 

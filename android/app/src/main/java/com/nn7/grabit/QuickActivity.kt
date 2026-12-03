@@ -43,21 +43,54 @@ class QuickActivity : ComponentActivity() {
         }
     }
 
-    private fun urlFromIntent(i: Intent): String? {
-        val text = when (i.action) {
-            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
-            Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            else -> null
+    /** كل الروابط الصالحة في الـIntent: EXTRA_TEXT/SUBJECT/ClipData/data/SEND_MULTIPLE، بلا تكرار. */
+    private fun urlsFromIntent(i: Intent): List<String> {
+        val texts = ArrayList<CharSequence?>()
+        try { texts.add(i.getCharSequenceExtra(Intent.EXTRA_TEXT)) } catch (_: Exception) {}
+        try { i.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.let { texts.addAll(it) } } catch (_: Exception) {}
+        try { texts.add(i.getCharSequenceExtra(Intent.EXTRA_SUBJECT)) } catch (_: Exception) {}
+        try { texts.add(i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)) } catch (_: Exception) {}
+        texts.add(i.dataString)
+        i.clipData?.let { cd ->
+            for (k in 0 until cd.itemCount) {
+                val item = cd.getItemAt(k)
+                texts.add(item.text)
+                texts.add(item.uri?.toString())
+            }
         }
-        return text?.let { Regex("https?://[^\\s\"'<>]+").find(it)?.value }
+        return Share.extractUrls(texts)
+    }
+
+    private fun targetFor(urls: List<String>, paste: Boolean): String {
+        val s = App.instance.server
+        var target = "http://127.0.0.1:${s.listeningPort}/?token=${s.token}&quick=1"
+        target += when {
+            urls.size == 1 -> "&url=" + URLEncoder.encode(urls[0], "UTF-8")
+            urls.size > 1 -> "&urls=" + URLEncoder.encode(urls.joinToString("\n"), "UTF-8")
+            paste -> "&paste=1"
+            else -> ""
+        }
+        return target
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val urls = urlsFromIntent(intent)
+        val paste = intent.action == ACTION_PASTE
+        if (urls.isEmpty() && !paste) {
+            Toast.makeText(applicationContext, "لم أجد رابطًا في النص المُشارَك", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (::web.isInitialized) web.loadUrl(targetFor(urls, paste))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val url = urlFromIntent(intent)
+        val urls = urlsFromIntent(intent)
         val paste = intent.action == ACTION_PASTE
-        if (url == null && !paste) {
+        if (urls.isEmpty() && !paste) {
             Toast.makeText(applicationContext, "لم أجد رابطًا في النص المُشارَك", Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -74,10 +107,7 @@ class QuickActivity : ComponentActivity() {
         }
         setContentView(web)
 
-        val s = App.instance.server
-        var target = "http://127.0.0.1:${s.listeningPort}/?token=${s.token}&quick=1"
-        target += if (url != null) "&url=" + URLEncoder.encode(url, "UTF-8") else "&paste=1"
-        web.loadUrl(target)
+        web.loadUrl(targetFor(urls, paste))
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { finish() }

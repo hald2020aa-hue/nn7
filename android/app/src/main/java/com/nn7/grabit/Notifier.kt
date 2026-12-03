@@ -149,7 +149,7 @@ object Notifier {
         val head = when (state) {
             "run" -> if (j.status == "processing") "جارٍ المعالجة…" else "جارٍ تنزيل الملف…"
             "paused" -> "متوقف مؤقتًا"
-            "queued" -> "في الانتظار…"
+            "queued" -> if (j.status == "waiting") "إعادة محاولة تلقائية…" else "في الانتظار…"
             "done" -> "اكتمل التنزيل ✓"
             else -> "فشل التنزيل"
         }
@@ -162,6 +162,7 @@ object Notifier {
         val extra = when (state) {
             "run" -> listOf(speed(j.speed), eta(j.eta)).filter { it.isNotEmpty() }.joinToString(" • ")
             "fail" -> (j.error ?: "").take(90)
+            "queued" -> (j.note ?: "").take(90)
             else -> ""
         }
 
@@ -262,6 +263,13 @@ object Notifier {
                         .setCategory(Notification.CATEGORY_ERROR)
                         .setContentIntent(openApp(ctx, notifId(j)))
                         .setActions(openAction(ctx, j))
+                    m.notify(notifId(j), b.build())
+                }
+                "waiting" -> {
+                    val b = builder(ctx, CH_PROGRESS, j, "queued", thumbAsync(j.thumbnail))
+                        .setContentIntent(openApp(ctx, notifId(j)))
+                        .setActions(action(ctx, j, NotifActionReceiver.ACTION_RESUME, ctx.getString(R.string.n_resume)),
+                            action(ctx, j, NotifActionReceiver.ACTION_CANCEL, ctx.getString(R.string.n_cancel)), openAction(ctx, j))
                     m.notify(notifId(j), b.build())
                 }
                 "paused" -> {

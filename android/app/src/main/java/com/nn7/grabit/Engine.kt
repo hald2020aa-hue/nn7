@@ -68,28 +68,13 @@ object Engine {
     fun rawError(e: Throwable): String =
         (e.message ?: e.toString()).replace(ansi, "").trim().takeLast(1500)
 
-    fun friendlyError(e: Throwable): String {
+    fun friendlyError(e: Throwable, usedCookies: Boolean = false): String {
         val msg = rawError(e).replace(Regex("^ERROR:\\s*"), "")
-        val low = msg.lowercase()
-        return when {
-            "unsupported url" in low -> "هذا الرابط غير مدعوم أو لا يحتوي على وسائط قابلة للتنزيل"
-            "drm" in low -> "المحتوى محمي بتقنية DRM ولا يمكن تنزيله"
-            "confirm you" in low && "bot" in low -> "الموقع يطلب التحقق أنك لست روبوتًا. جرّب لاحقًا أو حدّث المحرك"
-            "sign in" in low || "login" in low || "private video" in low || "members-only" in low -> "المحتوى خاص أو يتطلب تسجيل الدخول"
-            "age" in low && "restrict" in low -> "المحتوى مقيَّد بالعمر ويتطلب تسجيل الدخول"
-            "http error 403" in low || "forbidden" in low -> "رفض الموقع التنزيل (403). حدّث المحرك من الإعدادات ثم أعد المحاولة"
-            "http error 429" in low || "too many requests" in low -> "الموقع يحدّ من الطلبات مؤقتًا، أعد المحاولة بعد قليل"
-            "requested format is not available" in low || "no video formats" in low -> "الصيغة المطلوبة غير متاحة لهذا الفيديو، جرّب جودة أخرى"
-            "name resolution" in low || "network is unreachable" in low || "no address associated" in low || "failed to resolve" in low ->
-                "لا يوجد اتصال بالإنترنت"
-            "timed out" in low || "timeout" in low || "connection reset" in low || "connection aborted" in low ->
-                "انقطع الاتصال أو كان بطيئًا جدًا، أعد المحاولة"
-            "no space left" in low -> "لا توجد مساحة كافية على الهاتف"
-            else -> msg.take(240).ifEmpty { "حدث خطأ غير معروف" }
-        }
+        val k = Failure.classify(msg, usedCookies)
+        return if (k == Fail.OTHER) msg.take(240).ifEmpty { "حدث خطأ غير معروف" } else "${k.ar}. ${k.advice}"
     }
 
-    private fun userError(e: Throwable) = UserError(friendlyError(e), 422, rawError(e))
+    private fun userError(e: Throwable, usedCookies: Boolean = false) = UserError(friendlyError(e, usedCookies), 422, rawError(e))
 
     /** هل يستحق الخطأ محاولة بعميل يوتيوب مختلف؟ */
     private fun retryable(e: Throwable): Boolean {
@@ -104,28 +89,32 @@ object Engine {
     private fun runJson(url: String, vararg extra: String): JSONObject {
         await()
         var last: Throwable? = null
-        for (client in clients) {
-            val req = YoutubeDLRequest(url)
-            req.addOption("--dump-single-json")
-            req.addOption("--no-warnings")
-            req.addOption("--no-playlist")
-            req.addOption("--socket-timeout", "20")
-            req.addOption("--retries", "3")
-            if (client != null) req.addOption("--extractor-args", client)
-            for (x in extra) req.addOption(x)
-            try {
-                val out = YoutubeDL.getInstance().execute(req).out
-                val i = out.indexOf('{')
-                if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
-                return JSONObject(out.substring(i))
-            } catch (e: UserError) {
-                throw e
-            } catch (e: Exception) {
-                last = e
-                if (!retryable(e)) break
+        val ck = Cookies.prepare(url)      // ملف مؤقت لنفس موقع الرابط فقط، أو لا شيء
+        try {
+            for (client in clients) {
+                val req = YoutubeDLRequest(url)
+                req.addOption("--dump-single-json")
+                req.addOption("--no-warnings")
+                req.addOption("--no-playlist")
+                req.addOption("--socket-timeout", "20")
+                req.addOption("--retries", "3")
+                ck.file?.let { req.addOption("--cookies", it.absolutePath) }
+                if (client != null) req.addOption("--extractor-args", client)
+                for (x in extra) req.addOption(x)
+                try {
+                    val out = YoutubeDL.getInstance().execute(req).out
+                    val i = out.indexOf('{')
+                    if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
+                    return JSONObject(out.substring(i))
+                } catch (e: UserError) {
+                    throw e
+                } catch (e: Exception) {
+                    last = e
+                    if (!retryable(e)) break
+                }
             }
-        }
-        throw userError(last ?: RuntimeException("unknown"))
+        } finally { Cookies.cleanup(ck) }
+        throw userError(last ?: RuntimeException("unknown"), ck.file != null)
     }
 
     // ───────── معلومات الرابط ─────────
@@ -211,8 +200,8 @@ object Engine {
         return o
     }
 
-    fun info(url: String): JSONObject {
-        synchronized(infoCache) {
+    fun info(url: String, fresh: Boolean = false): JSONObject {
+        if (!fresh) synchronized(infoCache) {
             infoCache[url]?.let { if (System.currentTimeMillis() - it.first < 600_000) return it.second }
         }
         var raw = runJson(url, "--playlist-items", "1")
@@ -267,46 +256,71 @@ object Engine {
         return (v * mul).toLong().takeIf { it > 0 }
     }
 
+    private val streamFileRe = Regex("""\.f\d+\.[A-Za-z0-9]+$""")
+
     /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. لا يمسح المجلد: yt-dlp يستأنف الملفات الجزئية. */
     fun download(job: Job, tmp: File): File {
         await()
         tmp.mkdirs()
         val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
+        // ملفات الدفق المكتملة سابقًا (بلا .part) لا يعيد yt-dlp تنزيلها: نبدأ العدّ من بعدها
+        val doneStreams = (tmp.listFiles() ?: emptyArray()).count { it.isFile && streamFileRe.containsMatchIn(it.name) }
+        val ck = Cookies.prepare(job.url)
+        job.cookieLabel = ck.label.ifEmpty { null }; job.cookieState = ck.state
         var last: Throwable? = null
-        for ((attempt, client) in clients.withIndex()) {
-            if (job.stop) throw CancelledException()
-            if (attempt > 0) { job.progress = 0.0; job.note = "محاولة بديلة ($attempt)…" }
-            val req = buildRequest(job, tmp)
-            if (client != null) req.addOption("--extractor-args", client)
-            var stream = 0
-            var lastPct = 0f
-            try {
-                YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
-                    if (job.stop) return@execute
-                    // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
-                    if (progress + 30f < lastPct && stream + 1 < expected) stream++
-                    lastPct = progress
-                    val overall = (stream + progress / 100f) / expected
-                    job.progress = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
-                    job.speed = parseSpeed(line)
-                    parseTotal(line)?.let { t -> if (expected == 1) { job.total = t; job.totalExact = true } }
-                    if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
-                    job.eta = if (eta >= 0) eta else null
-                    job.note = null
-                    Jobs.onProgress()
+        try {
+            for ((attempt, client) in clients.withIndex()) {
+                if (job.stop) throw CancelledException()
+                if (attempt > 0) { job.progress = 0.0; job.downloaded = 0; job.note = "محاولة بديلة ($attempt)…" }
+                val req = buildRequest(job, tmp)
+                ck.file?.let { req.addOption("--cookies", it.absolutePath) }
+                if (client != null) req.addOption("--extractor-args", client)
+                var stream = if (attempt == 0) minOf(doneStreams, expected - 1) else 0
+                var lastPct = 0f
+                var firstCb = true
+                try {
+                    YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
+                        if (job.stop) return@execute
+                        // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
+                        if (progress + 30f < lastPct && stream + 1 < expected) stream++
+                        lastPct = progress
+                        val overall = (stream + progress / 100f) / expected
+                        val pct = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
+                        job.speed = parseSpeed(line)
+                        parseTotal(line)?.let { t -> if (expected == 1) { job.total = t; job.totalExact = true } }
+                        // استئناف حقيقي: إن بدأ yt-dlp بنسبة أقل بكثير مما كان محفوظًا فقد أعاد التنزيل من الصفر
+                        if (firstCb) {
+                            firstCb = false
+                            if (job.resumeBytes > 0 && job.total > 0 && pct / 100.0 * job.total < job.resumeBytes * 0.8) {
+                                job.restarts++
+                                job.restartReason = "لم يقبل الخادم الاستئناف من نفس البايت فبدأ التنزيل من جديد"
+                                job.note = job.restartReason
+                            }
+                        }
+                        job.progress = pct
+                        if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
+                        job.eta = if (eta >= 0) eta else null
+                        if (job.note != job.restartReason) job.note = null
+                        Jobs.onProgress()
+                    }
+                    if (job.stop) throw CancelledException()
+                    return findOutput(tmp)
+                } catch (e: CancelledException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (job.stop) throw CancelledException()
+                    last = e
+                    val kind = Failure.classify(rawError(e), ck.file != null)
+                    // أعطال الشبكة/الخادم/التخزين: لا نبدّل العميل ولا نمسح الجزئي؛ سياسة إعادة المحاولة في Jobs
+                    if (kind in setOf(Fail.NETWORK, Fail.TIMEOUT, Fail.SERVER, Fail.RATE_LIMIT, Fail.STORAGE, Fail.NO_RESUME, Fail.CORRUPT, Fail.DRM, Fail.UNSUPPORTED)) break
+                    if (!retryable(e)) break
+                    tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط/عميل مختلف = لا نُكمل فوق جزئي قد لا يطابقه
+                    job.restarts++; job.restartReason = "تغيّر مصدر الملف فبدأ التنزيل من جديد بأمان"
+                    job.resumeBytes = 0
                 }
-                if (job.stop) throw CancelledException()
-                return findOutput(tmp)
-            } catch (e: CancelledException) {
-                throw e
-            } catch (e: Exception) {
-                if (job.stop) throw CancelledException()
-                last = e
-                if (!retryable(e)) break
-                tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط مختلف = لا فائدة من الجزئي
             }
-        }
-        throw userError(last ?: RuntimeException("unknown"))
+        } finally { Cookies.cleanup(ck) }
+        throw userError(last ?: RuntimeException("unknown"), ck.file != null)
     }
 
     private fun buildRequest(job: Job, tmp: File): YoutubeDLRequest {
@@ -318,8 +332,15 @@ object Engine {
         req.addOption("--embed-metadata")
         req.addOption("--concurrent-fragments", "4")
         req.addOption("--socket-timeout", "20")
-        req.addOption("--retries", "5")
-        req.addOption("--fragment-retries", "5")
+        // استئناف وإعادة محاولة داخل العملية (المحاولات الأطول وبتأخير تصاعدي تتولاها Jobs)
+        req.addOption("--continue")
+        req.addOption("--no-overwrites")
+        req.addOption("--retries", "6")
+        req.addOption("--fragment-retries", "6")
+        req.addOption("--file-access-retries", "3")
+        req.addOption("--retry-sleep", "http:exp=1:20")
+        req.addOption("--retry-sleep", "fragment:exp=1:20")
+        req.addOption("--abort-on-unavailable-fragments")   // لا ملف ناقص بصمت: يفشل ثم يُستأنف
         if (Prefs.limitKbps > 0) req.addOption("--limit-rate", "${Prefs.limitKbps}K")
         req.addOption("-o", File(tmp, "%(title).100B [%(id).20B].%(ext)s").absolutePath)
         val p = job.option.split(":")

@@ -29,6 +29,14 @@ class MainActivity : ComponentActivity() {
 
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringExtra("url")?.let { openInUi(it) }
+        if (r.data?.getBooleanExtra("cookies_saved", false) == true && pageReady)
+            web.evaluateJavascript("window.grabitCookiesChanged && window.grabitCookiesChanged()", null)
+    }
+    // اختيار ملف من الجهاز لـ <input type=file> (استيراد ملف Cookies)
+    private var fileCb: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val uris = if (r.resultCode == RESULT_OK) android.webkit.WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data) else null
+        fileCb?.onReceiveValue(uris); fileCb = null
     }
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok && userAsked) { userAsked = false; openNotifSettings() }
@@ -70,6 +78,25 @@ class MainActivity : ComponentActivity() {
                 } else openNotifSettings()
             }
         }
+        /** فتح المتصفح الداخلي لتسجيل الدخول ثم حفظ جلسته (priv = جلسة خاصة منفصلة). */
+        @JavascriptInterface fun cookieLogin(url: String, priv: Boolean) {
+            runOnUiThread {
+                browser.launch(Intent(this@MainActivity, BrowserActivity::class.java)
+                    .putExtra("url", url).putExtra("cookie_login", true).putExtra("private", priv))
+            }
+        }
+        /** حفظ نص (تصدير Cookies بطلب المستخدم) في التنزيلات/Grabit. */
+        @JavascriptInterface fun saveText(name: String, text: String): Boolean = try {
+            val cr = contentResolver
+            val v = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80))
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Prefs.DIR)
+            }
+            val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+            cr.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+            true
+        } catch (_: Exception) { false }
         @JavascriptInterface fun openFile(name: String) { runOnUiThread { fileIntent(name, false) } }
         @JavascriptInterface fun shareFile(name: String) { runOnUiThread { fileIntent(name, true) } }
         @JavascriptInterface fun copy(text: String) {
@@ -95,6 +122,15 @@ class MainActivity : ComponentActivity() {
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             addJavascriptInterface(Bridge(), "GrabitNative")
+            webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onShowFileChooser(v: WebView, cb: android.webkit.ValueCallback<Array<android.net.Uri>>, p: android.webkit.WebChromeClient.FileChooserParams): Boolean {
+                    fileCb?.onReceiveValue(null)
+                    fileCb = cb
+                    return try {
+                        picker.launch(p.createIntent()); true
+                    } catch (_: Exception) { fileCb = null; false }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (r.url.host == "127.0.0.1") return false
@@ -147,9 +183,14 @@ class MainActivity : ComponentActivity() {
             if (pageReady) web.evaluateJavascript(js, null) else pendingPlay = f
             return
         }
-        if (i?.action != Intent.ACTION_SEND) return
-        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        Regex("https?://[^\\s\"'<>]+").find(text)?.value?.let { openInUi(it) }
+        if (i == null || (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE)) return
+        val texts = ArrayList<CharSequence?>()
+        try { texts.add(i.getCharSequenceExtra(Intent.EXTRA_TEXT)) } catch (_: Exception) {}
+        try { i.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.let { texts.addAll(it) } } catch (_: Exception) {}
+        try { texts.add(i.getCharSequenceExtra(Intent.EXTRA_SUBJECT)) } catch (_: Exception) {}
+        i.clipData?.let { cd -> for (k in 0 until cd.itemCount) texts.add(cd.getItemAt(k).text) }
+        val urls = Share.extractUrls(texts)
+        if (urls.isNotEmpty()) openInUi(urls[0])
     }
 
     /** يفتح الملف المنزَّل في تطبيق آخر أو يشاركه (يُعطى إذن قراءة مؤقتًا عبر MediaStore). */

@@ -36,6 +36,7 @@
         <activity
             android:name=".QuickActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="@string/app_name"
             android:theme="@style/Theme.SSS.Quick"
             android:taskAffinity=""
@@ -44,6 +45,11 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|layoutDirection|locale">
             <intent-filter>   <!-- «مشاركة» من أي تطبيق -->
                 <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>   <!-- مشاركة عدة روابط دفعة واحدة -->
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
