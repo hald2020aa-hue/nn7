@@ -14,5 +14,9 @@ jobs:
       - run: pip install flask
       - name: API tests (fake yt-dlp engine, no network)
         run: python -I tests/test_api.py
+      - name: Core logic tests (cookies parser, retry policy, share parsing)
+        run: python -I tests/test_core.py
+      - name: Integration tests (cookies manager + resume engine + share, fake engine)
+        run: python -I tests/test_ultimate.py
       - name: JS syntax
-        run: node --check static/app.js && node --check static/sw.js
+        run: node --check static/app.js && node --check static/cookies.js && node --check static/sw.js

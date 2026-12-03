@@ -26,6 +26,8 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/unit.log"
           mkdir -p "$GITHUB_WORKSPACE/unit-reports" && cp -r app/build/test-results/testDebugUnitTest/. "$GITHUB_WORKSPACE/unit-reports/" || true
+          echo "== JUnit summary =="
+          grep -ho '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$GITHUB_WORKSPACE"/unit-reports/*.xml || true
 
       - uses: actions/upload-artifact@v4
         if: always()

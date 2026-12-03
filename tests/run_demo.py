@@ -9,6 +9,7 @@ os.environ["GRABIT_DATA"] = tmp + "/data"
 os.environ["HOME"] = tmp
 import server
 server.yt_dlp = fake_yt_dlp
+server.has_network = lambda: True      # المحاكاة لا تفحص الشبكة الحقيقية
 if __name__ == "__main__":
     server.load_state()
     server.SETTINGS["download_dir"] = tmp + "/dl"
