@@ -13,8 +13,8 @@ android {
         applicationId = "com.nn7.grabit"
         minSdk = 29          // Android 10+: حفظ الملفات عبر MediaStore بلا أذونات تخزين
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         // رقم الإيداع: يستخدمه التطبيق لمعرفة إن كان هناك إصدار أحدث في Releases
         buildConfigField("String", "GIT_SHA", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "dev"}\"")
     }
