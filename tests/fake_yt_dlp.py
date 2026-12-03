@@ -46,8 +46,11 @@ class YoutubeDL:
         CALLS.append({"url": url, "download": download, "cookiefile": ck,
                       "cookies": open(ck, encoding="utf-8").read() if ck and os.path.exists(ck) else None,
                       "continuedl": self.o.get("continuedl"), "overwrites": self.o.get("overwrites"),
-                      "retries": self.o.get("retries"), "skip_unavailable_fragments": self.o.get("skip_unavailable_fragments")})
+                      "retries": self.o.get("retries"), "force_generic": self.o.get("force_generic_extractor", False),
+                      "skip_unavailable_fragments": self.o.get("skip_unavailable_fragments")})
         if "bad.example" in url:
+            raise Exception("ERROR: Unsupported URL: " + url)
+        if "generic.example" in url and not self.o.get("force_generic_extractor"):
             raise Exception("ERROR: Unsupported URL: " + url)
         if "needlogin" in url and not ck:
             raise Exception("ERROR: [site] Sign in to confirm you're not a bot. Use --cookies for authentication")

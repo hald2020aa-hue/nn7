@@ -45,6 +45,17 @@ class T(unittest.TestCase):
         r = self.c.get("/api/info", query_string={"url": "https://bad.example/v"})
         self.assertEqual(r.status_code, 422); self.assertIn("غير مدعوم", r.json["error"])
 
+    def test_generic_extractor_fallback_for_public_embeds(self):
+        url = "https://generic.example/embed/clip"
+        r = self.c.get("/api/info", query_string={"url": url})
+        self.assertEqual(r.status_code, 200, r.json)
+        self.assertTrue(fake_yt_dlp.CALLS[-1]["force_generic"])
+
+        jid = self.c.post("/api/download", json={"url": url, "option": "v:720"}).json["id"]
+        j = wait(self.c, jid, {"done", "error"})
+        self.assertEqual(j["status"], "done", j)
+        self.assertTrue(any(call["force_generic"] for call in fake_yt_dlp.CALLS if call["url"] == url))
+
     def test_03_search(self):
         r = self.c.get("/api/search", query_string={"q": "hello", "source": "youtube"})
         self.assertEqual(len(r.json["results"]), 3)

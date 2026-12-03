@@ -86,15 +86,63 @@ object Engine {
 
     private fun userError(e: Throwable, usedCookies: Boolean = false) = UserError(friendlyError(e, usedCookies), 422, rawError(e))
 
-    /** هل يستحق الخطأ محاولة بعميل يوتيوب مختلف؟ */
-    private fun retryable(e: Throwable): Boolean {
-        val l = rawError(e).lowercase()
-        return listOf("403", "forbidden", "unable to download", "sign in", "nsig", "n challenge", "requested format", "timed out", "no video formats", "confirm you")
-            .any { it in l }
+    private data class ExtractorAttempt(val client: String? = null, val generic: Boolean = false)
+
+    private val youtubeClients = listOf(
+        null,
+        "youtube:player_client=android_vr",
+        "youtube:player_client=tv",
+        "youtube:player_client=web_safari,mweb",
+    )
+
+    private fun isYouTubeUrl(url: String): Boolean {
+        val host = Share.host(url)?.removePrefix("www.") ?: return false
+        return CookieFile.canonical(host) == "youtube.com" ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
     }
 
-    /** عملاء يوتيوب البديلة؛ الفارغ = الإعداد الافتراضي. تُجرَّب بالترتيب عند الفشل. */
-    private val clients = listOf(null, "youtube:player_client=android_vr", "youtube:player_client=tv", "youtube:player_client=web_safari,mweb")
+    private fun requiresAuthentication(e: Throwable): Boolean {
+        val l = rawError(e).lowercase()
+        return listOf(
+            "sign in", "log in", "login required", "private video", "members-only", "members only",
+            "requires authentication", "not a bot", "confirm you", "cookies", "age-restricted",
+            "age restricted", "verify your age", "this video is available to",
+        ).any { it in l }
+    }
+
+    /** بديل آمن للصفحات غير المعروفة: جرّب مستخرج HTML العام فقط عندما يفشل مستخرج الموقع. */
+    private fun genericFallbackAllowed(e: Throwable): Boolean {
+        if (requiresAuthentication(e)) return false
+        val l = rawError(e).lowercase()
+        return listOf(
+            "unsupported url", "no video formats", "no formats", "no suitable extractor",
+            "unable to extract", "failed to extract", "no video could be found",
+            "no video found", "could not find a video",
+        ).any { it in l }
+    }
+
+    /** بدائل YouTube خاصة به؛ المواقع الأخرى لا تُرسل لها إعدادات عملاء YouTube. */
+    private fun attemptsFor(url: String): List<ExtractorAttempt> =
+        if (isYouTubeUrl(url)) youtubeClients.map { ExtractorAttempt(client = it) }
+        else listOf(ExtractorAttempt(), ExtractorAttempt(generic = true))
+
+    private fun shouldTryNext(url: String, e: Throwable, attempt: Int): Boolean {
+        if (requiresAuthentication(e)) return false
+        if (isYouTubeUrl(url)) {
+            val l = rawError(e).lowercase()
+            val retryable = listOf(
+                "403", "forbidden", "unable to download", "nsig", "n challenge",
+                "requested format", "timed out", "no video formats",
+            ).any { it in l }
+            return retryable && attempt < youtubeClients.lastIndex
+        }
+        return attempt == 0 && genericFallbackAllowed(e)
+    }
+
+    private fun applyAttempt(req: YoutubeDLRequest, attempt: ExtractorAttempt) {
+        attempt.client?.let { req.addOption("--extractor-args", it) }
+        if (attempt.generic) req.addOption("--force-generic-extractor")
+    }
 
     private fun runJson(url: String, vararg extra: String): JSONObject {
         val operation = readLockOrThrow()
@@ -103,15 +151,17 @@ object Engine {
             var last: Throwable? = null
             val ck = Cookies.prepare(url)      // ملف مؤقت لنفس موقع الرابط فقط، أو لا شيء
             try {
-                for (client in clients) {
+                for ((index, attempt) in attemptsFor(url).withIndex()) {
                     val req = YoutubeDLRequest(url)
                     req.addOption("--dump-single-json")
                     req.addOption("--no-warnings")
                     req.addOption("--no-playlist")
                     req.addOption("--socket-timeout", "20")
                     req.addOption("--retries", "3")
+                    req.addOption("--extractor-retries", "3")
+                    req.addOption("--retry-sleep", "extractor:exp=1:5")
                     ck.file?.let { req.addOption("--cookies", it.absolutePath) }
-                    if (client != null) req.addOption("--extractor-args", client)
+                    applyAttempt(req, attempt)
                     for (x in extra) req.addOption(x)
                     try {
                         val out = synchronized(metadataExecutionLock) { YoutubeDL.getInstance().execute(req).out }
@@ -122,7 +172,7 @@ object Engine {
                         throw e
                     } catch (e: Exception) {
                         last = e
-                        if (!retryable(e)) break
+                        if (!shouldTryNext(url, e, index)) break
                     }
                 }
             } finally {
@@ -288,12 +338,12 @@ object Engine {
             job.cookieLabel = ck.label.ifEmpty { null }; job.cookieState = ck.state
             var last: Throwable? = null
             try {
-                for ((attempt, client) in clients.withIndex()) {
+                for ((attempt, strategy) in attemptsFor(job.url).withIndex()) {
                     if (job.stop) throw CancelledException()
-                    if (attempt > 0) { job.progress = 0.0; job.downloaded = 0; job.note = "محاولة بديلة ($attempt)…" }
+                    if (attempt > 0) { job.progress = 0.0; job.downloaded = 0; job.note = "محاولة استخراج بديلة ($attempt)…" }
                     val req = buildRequest(job, tmp)
                     ck.file?.let { req.addOption("--cookies", it.absolutePath) }
-                    if (client != null) req.addOption("--extractor-args", client)
+                    applyAttempt(req, strategy)
                     var stream = if (attempt == 0) minOf(doneStreams, expected - 1) else 0
                     var lastPct = 0f
                     var firstCb = true
@@ -331,8 +381,8 @@ object Engine {
                         last = e
                         val kind = Failure.classify(rawError(e), ck.file != null)
                         // أعطال الشبكة/الخادم/التخزين: لا نبدّل العميل ولا نمسح الجزئي؛ سياسة إعادة المحاولة في Jobs
-                        if (kind in setOf(Fail.NETWORK, Fail.TIMEOUT, Fail.SERVER, Fail.RATE_LIMIT, Fail.STORAGE, Fail.NO_RESUME, Fail.CORRUPT, Fail.DRM, Fail.UNSUPPORTED)) break
-                        if (!retryable(e)) break
+                        if (kind in setOf(Fail.NETWORK, Fail.TIMEOUT, Fail.SERVER, Fail.RATE_LIMIT, Fail.STORAGE, Fail.NO_RESUME, Fail.CORRUPT, Fail.DRM)) break
+                        if (!shouldTryNext(job.url, e, attempt)) break
                         tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط/عميل مختلف = لا نُكمل فوق جزئي قد لا يطابقه
                         job.restarts++; job.restartReason = "تغيّر مصدر الملف فبدأ التنزيل من جديد بأمان"
                         job.resumeBytes = 0
@@ -360,6 +410,8 @@ object Engine {
         req.addOption("--continue")
         req.addOption("--no-overwrites")
         req.addOption("--retries", "6")
+        req.addOption("--extractor-retries", "3")
+        req.addOption("--retry-sleep", "extractor:exp=1:5")
         req.addOption("--fragment-retries", "6")
         req.addOption("--file-access-retries", "3")
         req.addOption("--retry-sleep", "http:exp=1:20")

@@ -215,7 +215,53 @@ def summarize(info: dict) -> dict:
 
 def ydl_base() -> dict:
     return {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20, "retries": 3,
-            "extractor_retries": 2}
+            "extractor_retries": 3}
+
+
+def _requires_authentication(error: BaseException) -> bool:
+    raw = str(error).lower()
+    return any(token in raw for token in (
+        "sign in", "log in", "login required", "private video", "members-only", "members only",
+        "requires authentication", "not a bot", "confirm you", "cookies", "age-restricted",
+        "age restricted", "verify your age", "this video is available to",
+    ))
+
+
+def _generic_fallback_allowed(error: BaseException) -> bool:
+    if _requires_authentication(error):
+        return False
+    raw = str(error).lower()
+    return any(token in raw for token in (
+        "unsupported url", "no video formats", "no formats", "no suitable extractor",
+        "unable to extract", "failed to extract", "no video could be found",
+        "no video found", "could not find a video",
+    ))
+
+
+def extract_info_resilient(url: str, options: dict, *, download: bool = False, tmp: Path | None = None):
+    """جرّب مستخرج الموقع أولًا ثم مستخرج HTML العام عند فشل الاستخراج فقط.
+    لا يحاول تجاوز تسجيل الدخول أو DRM، ولا يلمس ملفات الاستئناف الموجودة.
+    """
+    def run(opts):
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            raw = ydl.extract_info(url, download=download)
+            if raw and raw.get("entries"):
+                raw = next((entry for entry in raw["entries"] if entry), raw)
+            if download:
+                path = (raw.get("requested_downloads") or [{}])[0].get("filepath") or ydl.prepare_filename(raw)
+                return raw, path
+            return raw
+
+    try:
+        return run(options)
+    except Exception as first:
+        if not _generic_fallback_allowed(first):
+            raise
+        if download and tmp and any(tmp.iterdir()):
+            raise
+        fallback_options = dict(options)
+        fallback_options["force_generic_extractor"] = True
+        return run(fallback_options)
 
 
 # ───────────────────────── المصادقة الاختيارية ─────────────────────────
@@ -300,8 +346,7 @@ def fetch_info(url: str, fresh: bool = False):
     if use["file"]:
         opts["cookiefile"] = str(use["file"])
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            raw = ydl.extract_info(url, download=False)
+        raw = extract_info_resilient(url, opts, download=False)
     except Exception as e:
         return jsonify(error=friendly_error(e, bool(use["file"])), detail=str(e)[-1500:]), 422
     finally:
@@ -607,11 +652,7 @@ def run_job(job: dict):
         if use["file"]:
             opts["cookiefile"] = str(use["file"])
         save_jobs()
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            res = ydl.extract_info(job["url"], download=True)
-            if res.get("entries"):
-                res = next(e for e in res["entries"] if e)
-            path = (res.get("requested_downloads") or [{}])[0].get("filepath") or ydl.prepare_filename(res)
+        res, path = extract_info_resilient(job["url"], opts, download=True, tmp=tmp)
         if not os.path.exists(path):
             raise FileNotFoundError("لم يُعثر على الملف الناتج")
         job["status"] = "processing"

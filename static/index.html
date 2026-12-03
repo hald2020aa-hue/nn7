@@ -205,7 +205,11 @@
         <label class="row"><span class="ri"><svg class="ic"><use href="#i-video"/></svg></span><span class="rl">النوع الافتراضي</span>
           <select id="s-kind"><option value="video">فيديو</option><option value="audio">موسيقى</option></select></label>
         <label class="row"><span class="ri"><svg class="ic"><use href="#i-hd"/></svg></span><span class="rl">جودة الفيديو الافتراضية</span>
-          <select id="s-height"><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>2160</option></select></label>
+          <select id="s-height">
+            <option value="144">144p</option><option value="240">240p</option><option value="360">360p</option>
+            <option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option>
+            <option value="1440">2K (1440p)</option><option value="2160">4K (2160p)</option><option value="4320">8K (4320p)</option>
+          </select></label>
         <label class="row"><span class="ri"><svg class="ic"><use href="#i-music"/></svg></span><span class="rl">صيغة الصوت الافتراضية</span>
           <select id="s-audio"><option value="m4a">M4A (سريع)</option><option value="mp3:128">MP3 128K</option><option value="mp3:192">MP3 192K</option><option value="mp3:320">MP3 320K</option></select></label>
         <label class="row"><span class="ri"><svg class="ic"><use href="#i-layers"/></svg></span><span class="rl">تنزيلات متوازية</span>
@@ -227,9 +231,10 @@
         <label class="row"><span class="ri"><svg class="ic"><use href="#i-clock"/></svg></span><span class="rl">عدد إعادات المحاولة</span>
           <select id="s-retries"><option>0</option><option>1</option><option>3</option><option>5</option><option>8</option><option>10</option><option>15</option></select></label>
         <label class="row native-only" hidden><span class="ri"><svg class="ic"><use href="#i-bolt"/></svg></span><span class="rl">عند المشاركة إلى التطبيق</span>
-          <select id="s-share"><option value="sheet">نافذة الخيارات</option><option value="quick">تنزيل سريع بالإعدادات الافتراضية</option></select></label>
+          <select id="s-share"><option value="sheet">اختيار الجودة عند كل مشاركة</option><option value="quick">تنزيل تلقائي بالجودة الافتراضية</option></select></label>
         <button class="row mrow" data-go="cookies" type="button"><span class="ri"><svg class="ic"><use href="#i-cookie"/></svg></span><span class="rl">ملفات تعريف الارتباط</span><svg class="ic chev"><use href="#i-back"/></svg></button>
       </div>
+      <p class="hint native-only" hidden><svg class="ic"><use href="#i-info"/></svg>في وضع اختيار الجودة تظهر خيارات الصوت والفيديو عند كل مشاركة، وتكون الجودة الافتراضية محددة مسبقًا. في وضع التنزيل التلقائي يستخدم التطبيق النوع والجودة المحددين أعلاه دون إظهار القائمة.</p>
       <p class="hint"><svg class="ic"><use href="#i-info"/></svg>لا تدعم كل المواقع الاستئناف من نفس البايت؛ إن لم يدعمه موقع يبدأ التنزيل من جديد ويُعرض لك السبب. بعد «إيقاف إجباري» للتطبيق يُستأنف ما لم يكتمل عند فتحه من جديد.</p>
     </div>
 

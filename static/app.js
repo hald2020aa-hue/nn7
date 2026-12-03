@@ -245,16 +245,26 @@ function closeSheet() {
 $("#sheet-bg").addEventListener("click", closeSheet);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSheet(); closePlayer(); } });
 
-function pickDefault(opts) {
-  if (S.lastSel && opts.some((o) => o.id === S.lastSel)) return S.lastSel;
+function pickDefault(opts, rememberLast = !QUICK) {
+  // إعدادات الجودة هي المرجع في نافذة المشاركة؛ آخر اختيار يدوي لا يتجاوزها.
+  if (rememberLast && S.lastSel && opts.some((o) => o.id === S.lastSel)) return S.lastSel;
   const st = S.settings || { default_kind: "video", video_height: 720, audio_format: "mp3:192" };
   if (st.default_kind === "audio") {
     const id = "a:" + st.audio_format;
     if (opts.some((o) => o.id === id)) return id;
+    const audio = opts.find((o) => o.kind === "audio");
+    if (audio) return audio.id;
   }
-  const vids = opts.filter((o) => o.kind === "video");
-  if (vids.length) return vids.reduce((a, b) => (Math.abs(+b.id.slice(2) - st.video_height) < Math.abs(+a.id.slice(2) - st.video_height) ? b : a)).id;
-  return opts[0]?.id;
+  const videos = opts.filter((o) => o.kind === "video");
+  const heights = videos.map((o) => ({ id: o.id, height: /^v:(\d+)$/.test(o.id) ? Number(o.id.slice(2)) : null }))
+    .filter((o) => Number.isFinite(o.height));
+  if (heights.length) {
+    const target = Number(st.video_height) || 720;
+    const below = heights.filter((o) => o.height <= target).sort((a, b) => b.height - a.height);
+    return (below[0] || heights.sort((a, b) => a.height - b.height)[0]).id;
+  }
+  if (videos.length) return videos[0].id; // مثل v:best
+  return opts.find((o) => o.kind === "audio")?.id || opts[0]?.id;
 }
 
 async function openSheet(url, preview) {
@@ -287,17 +297,22 @@ function head(m) {
 
 function renderSheet(info) {
   const body = $("#sheet-body");
-  let sel = pickDefault(info.options);
+  let sel = pickDefault(info.options, !QUICK);
   let expanded = false;
   const list = el("div");
   const btn = el("button", { class: "btn big" }, el("span", { text: "تنزيل" }), ic("dl"));
+  const shareTitle = QUICK ? el("div", { class: "sh-share-title" },
+    el("div", {}, el("b", { text: info.options.some((o) => o.kind === "video") ? "تنزيل الفيديو بصيغة" : "تنزيل الصوت بصيغة" }),
+      el("small", { text: "اختر الجودة والصيغة المناسبة" })),
+    ic(info.options.some((o) => o.kind === "video") ? "video" : "music")) : null;
 
+  // ترتيب العناصر مقصود لواجهة RTL: الأيقونة يمينًا، والحجم ثم زر الاختيار يسارًا.
   const row = (o) => el("button", { class: "opt", role: "radio", "aria-checked": String(o.id === sel),
     onclick: () => { sel = o.id; draw(); } },
-    el("span", { class: "radio" }),
+    el("span", { class: "kind" }, ic(o.kind === "audio" ? "music" : "video")),
     el("span", { class: "lbl" }, el("b", { text: o.label }), o.note ? el("small", { text: o.note }) : null),
     o.size ? el("span", { class: "sz", text: "≈ " + fmtSize(o.size) }) : null,
-    el("span", { class: "kind" }, ic(o.kind === "audio" ? "music" : "video")));
+    el("span", { class: "radio" }));
 
   function draw() {
     const shown = (o) => expanded || o.primary || o.id === sel;
@@ -319,15 +334,17 @@ function renderSheet(info) {
     btn.disabled = true;
     try {
       const res = await api("/api/download", { method: "POST", body: { url: info.url, option: sel } });
-      S.lastSel = sel;
-      try { localStorage.setItem("sel", sel); } catch { /* ok */ }
-      if (QUICK) return quitQuick(dupNote(res, "بدأ التنزيل ✓ — تابعه من إشعار صاروخ SSS"));
+      if (!QUICK) {
+        S.lastSel = sel;
+        try { localStorage.setItem("sel", sel); } catch { /* ok */ }
+      }
+      if (QUICK) return quitQuick(dupNote(res, `بدأ التنزيل ✓ (${labelOf(info, sel)}) — تابعه من إشعار صاروخ SSS`));
       closeSheet();
       toast("بدأ التنزيل", { label: "عرض", fn: () => show("library") });
       poll(true);
     } catch (err) { toast(err.message); btn.disabled = false; }
   };
-  body.replaceChildren(...[QUICK ? qHeader(info.site_name) : null, head(info), list,
+  body.replaceChildren(...[QUICK ? qHeader(info.site_name) : null, shareTitle, head(info), list,
     el("div", { class: "sh-actions" }, btn)].filter(Boolean));
 }
 
@@ -604,13 +621,7 @@ function quitQuick(msg) {
   if (QUICK) { window.GrabitNative.toast(msg); setTimeout(() => window.GrabitNative.finish(), 350); } else toast(msg);
 }
 /** الخيار الافتراضي المحفوظ في الإعدادات إن كان متاحًا لهذا الرابط (للفيديو: أقرب جودة أقل أو تساويه)، وإلا null. */
-function quickOption(info) {
-  const st = S.settings || { default_kind: "video", video_height: 720, audio_format: "mp3:192" };
-  if (st.default_kind === "audio") { const id = "a:" + st.audio_format; return info.options.some((o) => o.id === id) ? id : null; }
-  const vids = info.options.filter((o) => o.kind === "video" && /^v:\d+$/.test(o.id)).map((o) => ({ id: o.id, h: +o.id.slice(2) }));
-  const ok = vids.filter((v) => v.h <= st.video_height).sort((a, b) => b.h - a.h);
-  return ok.length ? ok[0].id : null;
-}
+
 /** صيغة الإعدادات الافتراضية؛ لا تحتاج إلى تحليل الرابط قبل إضافته لقائمة التنزيلات. */
 function defaultShareOption() {
   const st = S.settings || { default_kind: "video", video_height: 720, audio_format: "mp3:192" };
@@ -624,7 +635,7 @@ function defaultShareOption() {
 function defaultShareLabel() {
   const option = defaultShareOption();
   if (option.startsWith("a:")) return option === "a:m4a" ? "صوت M4A" : `صوت ${option.split(":")[2]}K`;
-  return `فيديو ${option.slice(2)}p`;
+  return `فيديو حتى ${option.slice(2)}p`;
 }
 function sharedSite(url) {
   try {
@@ -648,7 +659,7 @@ function sharedSite(url) {
 }
 async function postDownload(url, option) {
   const res = await api("/api/download", { method: "POST", body: { url, option } });
-  S.lastSel = option;
+  if (!QUICK) S.lastSel = option;
   return res;
 }
 const labelOf = (info, id) => (info.options.find((o) => o.id === id) || {}).label || id;
@@ -659,6 +670,7 @@ async function openQuick(url) {
   const site = sharedSite(url);
   const defaultOption = defaultShareOption();
   $("#sheet").hidden = $("#sheet-bg").hidden = false;
+  $("#sheet").scrollTop = 0;
 
   const startDefault = async (btn) => {
     if (btn) btn.disabled = true;
@@ -671,7 +683,7 @@ async function openQuick(url) {
     }
   };
 
-  // الوضع السريع لا يحتاج إلى استخراج كل الجودات؛ يضيف المهمة فورًا بالإعدادات المحفوظة.
+  // وضع التنزيل التلقائي يتجاوز تحليل الجودات ويستخدم إعدادات النوع والدقة المحفوظة.
   if (S.settings && S.settings.share_mode === "quick") {
     body.replaceChildren(qHeader(site), el("div", { class: "hint-line", text: "جارٍ إضافة التنزيل بالإعدادات الافتراضية…" }));
     try {
@@ -687,7 +699,7 @@ async function openQuick(url) {
   }
 
   const fastBtn = el("button", { class: "btn primary", onclick: (e) => startDefault(e.currentTarget) },
-    ic("bolt"), `تنزيل الآن بالإعدادات الافتراضية • ${defaultShareLabel()}`);
+    ic("bolt"), `تنزيل بالإعدادات الافتراضية • ${defaultShareLabel()}`);
   const closeBtn = el("button", { class: "btn ghost", onclick: closeSheet }, ic("x"), "إلغاء");
   body.replaceChildren(qHeader(site), el("div", { class: "spin" }),
     el("div", { class: "empty", text: "جارٍ قراءة الرابط واستخراج الجودات…", style: "padding-top:0" }),
@@ -698,32 +710,14 @@ async function openQuick(url) {
   catch (err) {
     if (my !== sheetToken) return;
     return body.replaceChildren(...[qHeader(site), el("div", { class: "err-box", text: err.message }),
-      detailEl(err.detail, "sheet"),
-      fastBtn,
+      detailEl(err.detail, "sheet"), fastBtn,
       el("button", { class: "btn wide", text: "إعادة المحاولة", onclick: () => openQuick(url) }),
       closeBtn].filter(Boolean));
   }
   if (my !== sheetToken) return;
 
-  const opt = quickOption(info);
-  const go = async (btn) => {
-    if (btn) btn.disabled = true;
-    try {
-      const res = await postDownload(info.url, opt);
-      quitQuick(dupNote(res, `بدأ التنزيل ✓ (${labelOf(info, opt)}) — تابعه من إشعار صاروخ SSS`));
-    } catch (e) { toast(e.message); if (btn) btn.disabled = false; }
-  };
-  const ck = info.cookies || {};
-  const note = ck.state === "used" ? el("div", { class: "hint-line" }, ic("cookie", "ic"), " سيُستخدم ملف Cookies: ", LTR(ck.label || ""))
-    : ck.state === "expired" ? el("div", { class: "warn-line" }, ic("alert"), "ملف Cookies لهذا الموقع منتهي الصلاحية — حدّثه إن كان المحتوى يتطلب تسجيل الدخول")
-    : null;
-  const quickBtn = el("button", { class: "btn primary", disabled: !opt, onclick: (e) => go(e.currentTarget) },
-    ic("bolt"), el("span", { text: opt ? `تنزيل سريع • ${labelOf(info, opt)}` : "التنزيل الافتراضي غير متاح لهذا الرابط" }));
-  body.replaceChildren(...[qHeader(info.site_name), head(info), note,
-    !opt ? el("div", { class: "hint-line", text: "الجودة الافتراضية غير متاحة لهذا الرابط — اختر الجودة يدويًا." }) : null,
-    el("div", { class: "qbtns" }, quickBtn,
-      el("button", { class: "btn ghost", onclick: () => renderSheet(info) }, ic("layers"), "اختيار الجودة"),
-      el("button", { class: "btn ghost", onclick: closeSheet }, ic("x"), "إلغاء"))].filter(Boolean));
+  // اعرض قائمة الصوت والفيديو مباشرة بعد اكتمال التحليل؛ لا تطلب نقرة إضافية لفتح الجودة.
+  renderSheet(info);
 }
 
 /** عدة روابط: تُعرض للتحديد، ثم تُضاف مباشرة بالإعدادات الافتراضية دون انتظار تحليل كل رابط. */
