@@ -197,8 +197,8 @@ object Failure {
         return if (kind == Fail.RATE_LIMIT) minOf(base * 3, 300) else base
     }
 
-    /** قرار نهائي: هل نعيد المحاولة تلقائيًا؟ */
-    fun shouldRetry(kind: Fail, attempt: Int, maxRetries: Int) = kind.transient && attempt < maxRetries
+    /** قرار نهائي: هل نعيد المحاولة تلقائيًا؟ attempt = رقم إعادة المحاولة القادمة (1 = الأولى). */
+    fun shouldRetry(kind: Fail, attempt: Int, maxRetries: Int) = kind.transient && attempt <= maxRetries
 }
 
 // ═════════════════════════ المشاركة ═════════════════════════

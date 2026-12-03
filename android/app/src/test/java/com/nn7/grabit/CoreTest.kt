@@ -117,9 +117,9 @@ class FailureTest {
     }
 
     @Test fun retriesAreBoundedNoInfiniteLoop() {
-        assertTrue(Failure.shouldRetry(Fail.NETWORK, 4, 5))
-        assertFalse(Failure.shouldRetry(Fail.NETWORK, 5, 5))
-        assertFalse(Failure.shouldRetry(Fail.NETWORK, 1, 0))
+        assertTrue(Failure.shouldRetry(Fail.NETWORK, 5, 5))     // خمس إعادات مسموحة
+        assertFalse(Failure.shouldRetry(Fail.NETWORK, 6, 5))
+        assertFalse(Failure.shouldRetry(Fail.NETWORK, 1, 0))    // 0 = بلا إعادة تلقائية
     }
 
     @Test fun backoffGrowsAndIsCapped() {

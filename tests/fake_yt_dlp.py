@@ -26,6 +26,15 @@ INFO = {
     ],
 }
 
+# سجلّ استدعاءات المحرك (للتحقق من الخيارات/الكوكيز التي مُرّرت) + عدّادات حقن الأعطال
+CALLS = []
+FAILS = {}
+
+
+def reset():
+    CALLS.clear(); FAILS.clear()
+
+
 class YoutubeDL:
     def __init__(self, opts):
         self.o = opts
@@ -33,14 +42,45 @@ class YoutubeDL:
     def __exit__(self, *a): return False
 
     def extract_info(self, url, download=True):
+        ck = self.o.get("cookiefile")
+        CALLS.append({"url": url, "download": download, "cookiefile": ck,
+                      "cookies": open(ck, encoding="utf-8").read() if ck and os.path.exists(ck) else None,
+                      "continuedl": self.o.get("continuedl"), "overwrites": self.o.get("overwrites"),
+                      "retries": self.o.get("retries"), "skip_unavailable_fragments": self.o.get("skip_unavailable_fragments")})
         if "bad.example" in url:
             raise Exception("ERROR: Unsupported URL: " + url)
+        if "needlogin" in url and not ck:
+            raise Exception("ERROR: [site] Sign in to confirm you're not a bot. Use --cookies for authentication")
         m = re.match(r"(yt|sc)search(\d+):(.*)", url)
         if m:
             return {"entries": [{"id": f"id{i}", "title": f"{m.group(3)} #{i}", "url": f"https://www.youtube.com/watch?v=id{i}",
                                  "duration": 100 + i, "uploader": "Chan"} for i in range(3)]}
         if not download:
             return dict(INFO, webpage_url=url)
+        outdir = os.path.dirname(self.o["outtmpl"])
+        os.makedirs(outdir, exist_ok=True)
+
+        def part(n):
+            with open(os.path.join(outdir, "video.f137.mp4.part"), "wb") as f:
+                f.write(b"\0" * n)
+        # حقن أعطال: flaky=N مرات انقطاع شبكة، linkexp = رابط منتهٍ مرة، norange = الخادم لا يدعم Range مرة
+        m2 = re.search(r"flaky(\d*)", url)
+        if m2:
+            left = FAILS.setdefault(url, int(m2.group(1) or 2))
+            if left > 0:
+                FAILS[url] = left - 1
+                part(400_000)                      # جزئي حقيقي يبقى على القرص
+                raise Exception("ERROR: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>")
+        if "linkexp" in url and not FAILS.get(url + "#e"):
+            FAILS[url + "#e"] = 1
+            part(300_000)
+            raise Exception("ERROR: unable to download video data: HTTP Error 410: Gone")
+        if "norange" in url and not FAILS.get(url + "#r"):
+            FAILS[url + "#r"] = 1
+            part(300_000)
+            raise Exception("ERROR: unable to resume: HTTP Error 416: Requested Range Not Satisfiable")
+        if "always403" in url:
+            raise Exception("ERROR: unable to download video data: HTTP Error 403: Forbidden")
         slow = "slow" in url
         hook = self.o["progress_hooks"][0]
         two = "+" in self.o.get("format", "")
