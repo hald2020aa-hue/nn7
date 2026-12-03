@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
@@ -23,6 +24,9 @@ object Engine {
     private val ready = CountDownLatch(1)
     @Volatile private var initError: String? = null
     private val infoCache = HashMap<String, Pair<Long, JSONObject>>()
+    // تسمح العمليات العادية بالتوازي، لكنها تمنع تحديث المحرك من التداخل معها.
+    private val operationLock = ReentrantReadWriteLock(true)
+    private val metadataExecutionLock = Any() // يمنع تداخل طلبات yt-dlp التي تستخدم معرّف العملية الافتراضي.
 
     fun start(ctx: Context) {
         thread(name = "engine-init", isDaemon = true) {
@@ -34,7 +38,7 @@ object Engine {
             } finally {
                 ready.countDown()
             }
-            if (initError == null) autoUpdate()
+            // لا نحدّث yt-dlp عند بدء التطبيق؛ تحديث المحرك هنا كان يؤخر أول رابط تتم مشاركته.
         }
     }
 
@@ -45,10 +49,16 @@ object Engine {
     @Volatile private var versionCache: String? = null
 
     fun await() {
-        var waited = 0
-        while (updating && waited < 120) { Thread.sleep(500); waited++ }   // لا نبدأ عملًا أثناء استبدال ملفات المحرك
-        if (!ready.await(180, TimeUnit.SECONDS)) throw UserError("المحرك ما زال قيد التهيئة، أعد المحاولة بعد لحظات", 503)
+        if (!ready.await(180, TimeUnit.SECONDS))
+            throw UserError("محرك التحميل ما زال قيد التهيئة، أعد المحاولة بعد لحظات", 503)
         initError?.let { throw UserError("تعذّرت تهيئة المحرك: $it", 500) }
+    }
+
+    private fun readLockOrThrow(): java.util.concurrent.locks.Lock {
+        val lock = operationLock.readLock()
+        if (!lock.tryLock())
+            throw UserError("محرك التحميل قيد التحديث الآن. أعد المحاولة بعد انتهاء التحديث.", 503)
+        return lock
     }
 
     // ───────── مساعدات JSON ─────────
@@ -87,34 +97,41 @@ object Engine {
     private val clients = listOf(null, "youtube:player_client=android_vr", "youtube:player_client=tv", "youtube:player_client=web_safari,mweb")
 
     private fun runJson(url: String, vararg extra: String): JSONObject {
-        await()
-        var last: Throwable? = null
-        val ck = Cookies.prepare(url)      // ملف مؤقت لنفس موقع الرابط فقط، أو لا شيء
+        val operation = readLockOrThrow()
         try {
-            for (client in clients) {
-                val req = YoutubeDLRequest(url)
-                req.addOption("--dump-single-json")
-                req.addOption("--no-warnings")
-                req.addOption("--no-playlist")
-                req.addOption("--socket-timeout", "20")
-                req.addOption("--retries", "3")
-                ck.file?.let { req.addOption("--cookies", it.absolutePath) }
-                if (client != null) req.addOption("--extractor-args", client)
-                for (x in extra) req.addOption(x)
-                try {
-                    val out = YoutubeDL.getInstance().execute(req).out
-                    val i = out.indexOf('{')
-                    if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
-                    return JSONObject(out.substring(i))
-                } catch (e: UserError) {
-                    throw e
-                } catch (e: Exception) {
-                    last = e
-                    if (!retryable(e)) break
+            await()
+            var last: Throwable? = null
+            val ck = Cookies.prepare(url)      // ملف مؤقت لنفس موقع الرابط فقط، أو لا شيء
+            try {
+                for (client in clients) {
+                    val req = YoutubeDLRequest(url)
+                    req.addOption("--dump-single-json")
+                    req.addOption("--no-warnings")
+                    req.addOption("--no-playlist")
+                    req.addOption("--socket-timeout", "20")
+                    req.addOption("--retries", "3")
+                    ck.file?.let { req.addOption("--cookies", it.absolutePath) }
+                    if (client != null) req.addOption("--extractor-args", client)
+                    for (x in extra) req.addOption(x)
+                    try {
+                        val out = synchronized(metadataExecutionLock) { YoutubeDL.getInstance().execute(req).out }
+                        val i = out.indexOf('{')
+                        if (i < 0) throw UserError("لم يُرجع الموقع أي معلومات عن هذا الرابط")
+                        return JSONObject(out.substring(i))
+                    } catch (e: UserError) {
+                        throw e
+                    } catch (e: Exception) {
+                        last = e
+                        if (!retryable(e)) break
+                    }
                 }
+            } finally {
+                Cookies.cleanup(ck)
             }
-        } finally { Cookies.cleanup(ck) }
-        throw userError(last ?: RuntimeException("unknown"), ck.file != null)
+            throw userError(last ?: RuntimeException("unknown"), ck.file != null)
+        } finally {
+            operation.unlock()
+        }
     }
 
     // ───────── معلومات الرابط ─────────
@@ -260,67 +277,74 @@ object Engine {
 
     /** يُنزّل إلى مجلد مؤقت ويُرجع الملف الناتج. لا يمسح المجلد: yt-dlp يستأنف الملفات الجزئية. */
     fun download(job: Job, tmp: File): File {
-        await()
-        tmp.mkdirs()
-        val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
-        // ملفات الدفق المكتملة سابقًا (بلا .part) لا يعيد yt-dlp تنزيلها: نبدأ العدّ من بعدها
-        val doneStreams = (tmp.listFiles() ?: emptyArray()).count { it.isFile && streamFileRe.containsMatchIn(it.name) }
-        val ck = Cookies.prepare(job.url)
-        job.cookieLabel = ck.label.ifEmpty { null }; job.cookieState = ck.state
-        var last: Throwable? = null
+        val operation = readLockOrThrow()
         try {
-            for ((attempt, client) in clients.withIndex()) {
-                if (job.stop) throw CancelledException()
-                if (attempt > 0) { job.progress = 0.0; job.downloaded = 0; job.note = "محاولة بديلة ($attempt)…" }
-                val req = buildRequest(job, tmp)
-                ck.file?.let { req.addOption("--cookies", it.absolutePath) }
-                if (client != null) req.addOption("--extractor-args", client)
-                var stream = if (attempt == 0) minOf(doneStreams, expected - 1) else 0
-                var lastPct = 0f
-                var firstCb = true
-                try {
-                    YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
-                        if (job.stop) return@execute
-                        // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
-                        if (progress + 30f < lastPct && stream + 1 < expected) stream++
-                        lastPct = progress
-                        val overall = (stream + progress / 100f) / expected
-                        val pct = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
-                        job.speed = parseSpeed(line)
-                        parseTotal(line)?.let { t -> if (expected == 1) { job.total = t; job.totalExact = true } }
-                        // استئناف حقيقي: إن بدأ yt-dlp بنسبة أقل بكثير مما كان محفوظًا فقد أعاد التنزيل من الصفر
-                        if (firstCb) {
-                            firstCb = false
-                            if (job.resumeBytes > 0 && job.total > 0 && pct / 100.0 * job.total < job.resumeBytes * 0.8) {
-                                job.restarts++
-                                job.restartReason = "لم يقبل الخادم الاستئناف من نفس البايت فبدأ التنزيل من جديد"
-                                job.note = job.restartReason
+            await()
+            tmp.mkdirs()
+            val expected = if (job.option.startsWith("v:") && job.merge) 2 else 1
+            // ملفات الدفق المكتملة سابقًا (بلا .part) لا يعيد yt-dlp تنزيلها: نبدأ العدّ من بعدها
+            val doneStreams = (tmp.listFiles() ?: emptyArray()).count { it.isFile && streamFileRe.containsMatchIn(it.name) }
+            val ck = Cookies.prepare(job.url)
+            job.cookieLabel = ck.label.ifEmpty { null }; job.cookieState = ck.state
+            var last: Throwable? = null
+            try {
+                for ((attempt, client) in clients.withIndex()) {
+                    if (job.stop) throw CancelledException()
+                    if (attempt > 0) { job.progress = 0.0; job.downloaded = 0; job.note = "محاولة بديلة ($attempt)…" }
+                    val req = buildRequest(job, tmp)
+                    ck.file?.let { req.addOption("--cookies", it.absolutePath) }
+                    if (client != null) req.addOption("--extractor-args", client)
+                    var stream = if (attempt == 0) minOf(doneStreams, expected - 1) else 0
+                    var lastPct = 0f
+                    var firstCb = true
+                    try {
+                        YoutubeDL.getInstance().execute(req, job.id) { progress, eta, line ->
+                            if (job.stop) return@execute
+                            // الشريط يعود إلى الصفر عند بدء الملف الصوتي (الدفق الثاني)
+                            if (progress + 30f < lastPct && stream + 1 < expected) stream++
+                            lastPct = progress
+                            val overall = (stream + progress / 100f) / expected
+                            val pct = (minOf(0.99f, overall) * 100).toDouble().let { Math.round(it * 10) / 10.0 }
+                            job.speed = parseSpeed(line)
+                            parseTotal(line)?.let { t -> if (expected == 1) { job.total = t; job.totalExact = true } }
+                            // استئناف حقيقي: إن بدأ yt-dlp بنسبة أقل بكثير مما كان محفوظًا فقد أعاد التنزيل من الصفر
+                            if (firstCb) {
+                                firstCb = false
+                                if (job.resumeBytes > 0 && job.total > 0 && pct / 100.0 * job.total < job.resumeBytes * 0.8) {
+                                    job.restarts++
+                                    job.restartReason = "لم يقبل الخادم الاستئناف من نفس البايت فبدأ التنزيل من جديد"
+                                    job.note = job.restartReason
+                                }
                             }
+                            job.progress = pct
+                            if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
+                            job.eta = if (eta >= 0) eta else null
+                            if (job.note != job.restartReason) job.note = null
+                            Jobs.onProgress()
                         }
-                        job.progress = pct
-                        if (job.total > 0) job.downloaded = (job.total * job.progress / 100.0).toLong()
-                        job.eta = if (eta >= 0) eta else null
-                        if (job.note != job.restartReason) job.note = null
-                        Jobs.onProgress()
+                        if (job.stop) throw CancelledException()
+                        return findOutput(tmp)
+                    } catch (e: CancelledException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (job.stop) throw CancelledException()
+                        last = e
+                        val kind = Failure.classify(rawError(e), ck.file != null)
+                        // أعطال الشبكة/الخادم/التخزين: لا نبدّل العميل ولا نمسح الجزئي؛ سياسة إعادة المحاولة في Jobs
+                        if (kind in setOf(Fail.NETWORK, Fail.TIMEOUT, Fail.SERVER, Fail.RATE_LIMIT, Fail.STORAGE, Fail.NO_RESUME, Fail.CORRUPT, Fail.DRM, Fail.UNSUPPORTED)) break
+                        if (!retryable(e)) break
+                        tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط/عميل مختلف = لا نُكمل فوق جزئي قد لا يطابقه
+                        job.restarts++; job.restartReason = "تغيّر مصدر الملف فبدأ التنزيل من جديد بأمان"
+                        job.resumeBytes = 0
                     }
-                    if (job.stop) throw CancelledException()
-                    return findOutput(tmp)
-                } catch (e: CancelledException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (job.stop) throw CancelledException()
-                    last = e
-                    val kind = Failure.classify(rawError(e), ck.file != null)
-                    // أعطال الشبكة/الخادم/التخزين: لا نبدّل العميل ولا نمسح الجزئي؛ سياسة إعادة المحاولة في Jobs
-                    if (kind in setOf(Fail.NETWORK, Fail.TIMEOUT, Fail.SERVER, Fail.RATE_LIMIT, Fail.STORAGE, Fail.NO_RESUME, Fail.CORRUPT, Fail.DRM, Fail.UNSUPPORTED)) break
-                    if (!retryable(e)) break
-                    tmp.listFiles()?.forEach { it.deleteRecursively() }   // رابط/عميل مختلف = لا نُكمل فوق جزئي قد لا يطابقه
-                    job.restarts++; job.restartReason = "تغيّر مصدر الملف فبدأ التنزيل من جديد بأمان"
-                    job.resumeBytes = 0
                 }
+            } finally {
+                Cookies.cleanup(ck)
             }
-        } finally { Cookies.cleanup(ck) }
-        throw userError(last ?: RuntimeException("unknown"), ck.file != null)
+            throw userError(last ?: RuntimeException("unknown"), ck.file != null)
+        } finally {
+            operation.unlock()
+        }
     }
 
     private fun buildRequest(job: Job, tmp: File): YoutubeDLRequest {
@@ -365,8 +389,8 @@ object Engine {
             ?: throw UserError("لم يُعثر على الملف الناتج")
     }
 
-    /** إصدار yt-dlp الحالي (يُخزَّن مؤقتًا). */
-    fun version(): String {
+    /** قراءة الإصدار؛ لا ننتظر إذا كان تحديث المحرك جارياً. */
+    private fun versionUnlocked(): String {
         versionCache?.let { return it }
         if (!isReady) return ""
         return try {
@@ -376,29 +400,37 @@ object Engine {
         } catch (_: Exception) { "" }
     }
 
-    /** يجلب أحدث yt-dlp من GitHub. يرمي UserError عند الفشل. */
+    fun version(): String {
+        val lock = operationLock.readLock()
+        if (!lock.tryLock()) return versionCache.orEmpty()
+        return try { versionUnlocked() } finally { lock.unlock() }
+    }
+
+    /** التحديث يدوي فقط، ولا يبدأ إذا كان تحليل رابط أو تنزيل يستخدم المحرك. */
     @Synchronized
     fun update(): String {
         await()
-        val before = version()
+        val operation = operationLock.writeLock()
+        if (!operation.tryLock())
+            throw UserError("لا يمكن تحديث المحرك أثناء تحليل رابط أو تنفيذ تنزيل. أوقف العمليات الجارية ثم أعد المحاولة.", 409)
+
         updating = true
         try {
-            YoutubeDL.getInstance().updateYoutubeDL(App.instance)
-        } catch (e: Exception) {
-            throw UserError("تعذّر التحديث: " + friendlyError(e), 422, rawError(e))
+            val before = versionUnlocked()
+            try {
+                YoutubeDL.getInstance().updateYoutubeDL(App.instance)
+            } catch (e: Exception) {
+                throw UserError("تعذّر التحديث: " + friendlyError(e), 422, rawError(e))
+            }
+            versionCache = null
+            val after = versionUnlocked()
+            Prefs.lastEngineUpdate = System.currentTimeMillis()
+            return if (after.isNotEmpty() && after != before) "تم التحديث إلى $after" else "المحرك محدّث بالفعل ($after)"
         } finally {
             updating = false
             versionCache = null
+            operation.unlock()
         }
-        val after = version()
-        Prefs.lastEngineUpdate = System.currentTimeMillis()
-        return if (after.isNotEmpty() && after != before) "تم التحديث إلى $after" else "المحرك محدّث بالفعل ($after)"
-    }
-
-    /** تحديث صامت مرة كل ~12 ساعة عند بدء التطبيق. */
-    fun autoUpdate() {
-        if (System.currentTimeMillis() - Prefs.lastEngineUpdate < 12 * 3600 * 1000L) return
-        thread(name = "engine-update", isDaemon = true) { try { update() } catch (_: Exception) {} }
     }
 
     fun cancel(jobId: String) {

@@ -25,12 +25,28 @@ const ic = (name, cls = "ic") => {
 
 async function api(path, opts = {}) {
   const init = { ...opts };
+  const timeoutMs = Number(init.timeoutMs) || 0;
+  delete init.timeoutMs;
   if (init.body && typeof init.body !== "string") {
     init.body = JSON.stringify(init.body);
     init.headers = { "Content-Type": "application/json" };
   }
+  let timer = 0;
+  if (timeoutMs > 0 && typeof AbortController !== "undefined") {
+    const controller = new AbortController();
+    init.signal = controller.signal;
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+  }
   let r;
-  try { r = await fetch(path, init); } catch { throw new Error("تعذّر الاتصال بالخادم"); }
+  try {
+    r = await fetch(path, init);
+  } catch (err) {
+    if (err && err.name === "AbortError")
+      throw new Error("استغرق تحليل الرابط وقتًا أطول من المعتاد. تحقق من الاتصال ثم أعد المحاولة.");
+    throw new Error("تعذّر الاتصال بالخادم");
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   let data = {};
   try { data = await r.json(); } catch { /* غير JSON */ }
   if (!r.ok) { const e = new Error(data.error || `خطأ ${r.status}`); e.detail = data.detail; throw e; }
@@ -250,7 +266,7 @@ async function openSheet(url, preview) {
   body.replaceChildren(...[preview ? head(preview) : null, el("div", { class: "spin" }), msg].filter(Boolean));
   const slow = setTimeout(() => { if (my === sheetToken) msg.textContent = "ما زال يعمل… أول استخدام قد يستغرق حتى نصف دقيقة"; }, 8000);
   let info;
-  try { info = await api(`/api/info?url=${encodeURIComponent(url)}`); }
+  try { info = await api(`/api/info?url=${encodeURIComponent(url)}`, { timeoutMs: 45000 }); }
   catch (err) {
     clearTimeout(slow);
     if (my !== sheetToken) return;
@@ -595,6 +611,41 @@ function quickOption(info) {
   const ok = vids.filter((v) => v.h <= st.video_height).sort((a, b) => b.h - a.h);
   return ok.length ? ok[0].id : null;
 }
+/** صيغة الإعدادات الافتراضية؛ لا تحتاج إلى تحليل الرابط قبل إضافته لقائمة التنزيلات. */
+function defaultShareOption() {
+  const st = S.settings || { default_kind: "video", video_height: 720, audio_format: "mp3:192" };
+  if (st.default_kind === "audio") {
+    const fmt = ["m4a", "mp3:128", "mp3:192", "mp3:320"].includes(st.audio_format) ? st.audio_format : "mp3:192";
+    return `a:${fmt}`;
+  }
+  const h = Number(st.video_height);
+  return `v:${Number.isInteger(h) && h >= 144 && h <= 4320 ? h : 720}`;
+}
+function defaultShareLabel() {
+  const option = defaultShareOption();
+  if (option.startsWith("a:")) return option === "a:m4a" ? "صوت M4A" : `صوت ${option.split(":")[2]}K`;
+  return `فيديو ${option.slice(2)}p`;
+}
+function sharedSite(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    const known = [
+      [/^(youtube\.com|youtu\.be|youtube-nocookie\.com)$/, "YouTube"],
+      [/^(facebook\.com|fb\.watch)$/, "Facebook"],
+      [/^instagram\.com$/, "Instagram"],
+      [/^tiktok\.com$/, "TikTok"],
+      [/^(x\.com|twitter\.com)$/, "X"],
+      [/^soundcloud\.com$/, "SoundCloud"],
+      [/^vimeo\.com$/, "Vimeo"],
+      [/^dailymotion\.com$/, "Dailymotion"],
+      [/^twitch\.tv$/, "Twitch"],
+      [/^reddit\.com$/, "Reddit"],
+      [/^pinterest\.com$/, "Pinterest"],
+      [/^bilibili\.com$/, "Bilibili"]
+    ];
+    return known.find(([re]) => re.test(host))?.[1] || host;
+  } catch { return "رابط"; }
+}
 async function postDownload(url, option) {
   const res = await api("/api/download", { method: "POST", body: { url, option } });
   S.lastSel = option;
@@ -605,17 +656,55 @@ const labelOf = (info, id) => (info.options.find((o) => o.id === id) || {}).labe
 async function openQuick(url) {
   const my = ++sheetToken;
   const body = $("#sheet-body");
+  const site = sharedSite(url);
+  const defaultOption = defaultShareOption();
   $("#sheet").hidden = $("#sheet-bg").hidden = false;
-  body.replaceChildren(qHeader(null), el("div", { class: "spin" }), el("div", { class: "empty", text: "جارٍ قراءة الرابط…", style: "padding-top:0" }));
+
+  const startDefault = async (btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await postDownload(url, defaultOption);
+      quitQuick(dupNote(res, `بدأ التنزيل ✓ (${defaultShareLabel()}) — تابعه من إشعار صاروخ SSS`));
+    } catch (e) {
+      if (btn) btn.disabled = false;
+      toast(e.message);
+    }
+  };
+
+  // الوضع السريع لا يحتاج إلى استخراج كل الجودات؛ يضيف المهمة فورًا بالإعدادات المحفوظة.
+  if (S.settings && S.settings.share_mode === "quick") {
+    body.replaceChildren(qHeader(site), el("div", { class: "hint-line", text: "جارٍ إضافة التنزيل بالإعدادات الافتراضية…" }));
+    try {
+      const res = await postDownload(url, defaultOption);
+      quitQuick(dupNote(res, `بدأ التنزيل ✓ (${defaultShareLabel()}) — تابعه من إشعار صاروخ SSS`));
+    } catch (err) {
+      if (my !== sheetToken) return;
+      body.replaceChildren(qHeader(site), el("div", { class: "err-box", text: err.message }),
+        el("button", { class: "btn wide", text: "إعادة المحاولة", onclick: () => openQuick(url) }),
+        el("button", { class: "btn ghost wide", text: "إغلاق", onclick: closeSheet }));
+    }
+    return;
+  }
+
+  const fastBtn = el("button", { class: "btn primary", onclick: (e) => startDefault(e.currentTarget) },
+    ic("bolt"), `تنزيل الآن بالإعدادات الافتراضية • ${defaultShareLabel()}`);
+  const closeBtn = el("button", { class: "btn ghost", onclick: closeSheet }, ic("x"), "إلغاء");
+  body.replaceChildren(qHeader(site), el("div", { class: "spin" }),
+    el("div", { class: "empty", text: "جارٍ قراءة الرابط واستخراج الجودات…", style: "padding-top:0" }),
+    el("div", { class: "qbtns" }, fastBtn, closeBtn));
+
   let info;
-  try { info = await api(`/api/info?url=${encodeURIComponent(url)}`); }
+  try { info = await api(`/api/info?url=${encodeURIComponent(url)}`, { timeoutMs: 45000 }); }
   catch (err) {
     if (my !== sheetToken) return;
-    return body.replaceChildren(...[qHeader(null), el("div", { class: "err-box", text: err.message }), detailEl(err.detail, "sheet"),
+    return body.replaceChildren(...[qHeader(site), el("div", { class: "err-box", text: err.message }),
+      detailEl(err.detail, "sheet"),
+      fastBtn,
       el("button", { class: "btn wide", text: "إعادة المحاولة", onclick: () => openQuick(url) }),
-      el("button", { class: "btn ghost wide", text: "إغلاق", onclick: closeSheet })].filter(Boolean));
+      closeBtn].filter(Boolean));
   }
   if (my !== sheetToken) return;
+
   const opt = quickOption(info);
   const go = async (btn) => {
     if (btn) btn.disabled = true;
@@ -624,15 +713,12 @@ async function openQuick(url) {
       quitQuick(dupNote(res, `بدأ التنزيل ✓ (${labelOf(info, opt)}) — تابعه من إشعار صاروخ SSS`));
     } catch (e) { toast(e.message); if (btn) btn.disabled = false; }
   };
-  if (S.settings && S.settings.share_mode === "quick" && opt) {   // الوضع السريع: ابدأ فورًا بالإعدادات الافتراضية
-    body.replaceChildren(qHeader(info.site_name), head(info), el("div", { class: "hint-line", text: "جارٍ بدء التنزيل بالجودة الافتراضية…" }));
-    return go(null);
-  }
   const ck = info.cookies || {};
   const note = ck.state === "used" ? el("div", { class: "hint-line" }, ic("cookie", "ic"), " سيُستخدم ملف Cookies: ", LTR(ck.label || ""))
     : ck.state === "expired" ? el("div", { class: "warn-line" }, ic("alert"), "ملف Cookies لهذا الموقع منتهي الصلاحية — حدّثه إن كان المحتوى يتطلب تسجيل الدخول")
     : null;
-  const quickBtn = el("button", { class: "btn primary", disabled: !opt, onclick: (e) => go(e.currentTarget) }, ic("bolt"), el("span", { text: opt ? `تنزيل سريع • ${labelOf(info, opt)}` : "تنزيل سريع" }));
+  const quickBtn = el("button", { class: "btn primary", disabled: !opt, onclick: (e) => go(e.currentTarget) },
+    ic("bolt"), el("span", { text: opt ? `تنزيل سريع • ${labelOf(info, opt)}` : "التنزيل الافتراضي غير متاح لهذا الرابط" }));
   body.replaceChildren(...[qHeader(info.site_name), head(info), note,
     !opt ? el("div", { class: "hint-line", text: "الجودة الافتراضية غير متاحة لهذا الرابط — اختر الجودة يدويًا." }) : null,
     el("div", { class: "qbtns" }, quickBtn,
@@ -640,7 +726,7 @@ async function openQuick(url) {
       el("button", { class: "btn ghost", onclick: closeSheet }, ic("x"), "إلغاء"))].filter(Boolean));
 }
 
-/** عدة روابط: كل رابط يُتحقق منه ويُحلَّل مستقلًا، والتكرار يُحذف، ولا يبدأ شيء قبل تأكيدك. */
+/** عدة روابط: تُعرض للتحديد، ثم تُضاف مباشرة بالإعدادات الافتراضية دون انتظار تحليل كل رابط. */
 async function openMulti(links) {
   const my = ++sheetToken;
   const body = $("#sheet-body");
@@ -664,11 +750,10 @@ async function openMulti(links) {
       const line = el("div", { text: `… ${l.site || l.url}` });
       out.append(line);
       try {
-        const info = await api(`/api/info?url=${encodeURIComponent(l.url)}`);
-        const opt = quickOption(info);
-        if (!opt) throw new Error("الجودة الافتراضية غير متاحة لهذا الرابط");
-        const res = await postDownload(info.url, opt);
-        if (res.duplicate) { dupN++; line.textContent = `= ${l.site}: موجود بالفعل`; } else { okN++; line.className = "ok"; line.textContent = `✓ ${l.site}: ${labelOf(info, opt)}`; }
+        const opt = defaultShareOption();
+        const res = await postDownload(l.url, opt);
+        if (res.duplicate) { dupN++; line.textContent = `= ${l.site}: موجود بالفعل`; }
+        else { okN++; line.className = "ok"; line.textContent = `✓ ${l.site}: ${defaultShareLabel()}`; }
       } catch (e) { line.className = "no"; line.textContent = `✗ ${l.site || l.url}: ${e.message}`; }
     }
     if (my !== sheetToken) return;
@@ -680,7 +765,21 @@ async function openMulti(links) {
 }
 async function startShare(raw) {
   let links = [];
-  try { links = (await api("/api/links", { method: "POST", body: { text: raw.join("\n") } })).links; } catch { /* ok */ }
+  if (QUICK) {
+    const seen = new Set();
+    for (const item of raw) {
+      const url = extractUrl(item);
+      if (!url || seen.has(url)) continue;
+      try {
+        const parsed = new URL(url);
+        if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) continue;
+      } catch { continue; }
+      seen.add(url);
+      links.push({ url, site: sharedSite(url) });
+    }
+  } else {
+    try { links = (await api("/api/links", { method: "POST", body: { text: raw.join("\n") } })).links; } catch { /* ok */ }
+  }
   if (!links.length) { toast("لم أجد رابطًا صالحًا"); if (QUICK) { window.GrabitNative.toast("لا يوجد رابط صالح في ما شاركته"); window.GrabitNative.finish(); } return; }
   if (links.length === 1) return QUICK ? openQuick(links[0].url) : openSheet(links[0].url);
   return openMulti(links);

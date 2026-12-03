@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
-class Job(val id: String, val url: String, val option: String, var label: String, val kind: String) {
+class Job(val id: String, val url: String, val option: String, @Volatile var label: String, val kind: String) {
     @Volatile var title: String = url
     @Volatile var thumbnail: String = ""
     // queued | downloading | processing | waiting (إعادة محاولة مجدولة) | paused | done | error | canceled
@@ -352,6 +352,8 @@ object Jobs {
     /** قبل الاستئناف بعد انتهاء رابط/جلسة: نُعيد تحليل الرابط الأصلي ونتأكد أنه الملف نفسه. */
     private fun verifyIdentity(j: Job, tmp: File) {
         val fresh = Engine.info(j.url, fresh = true)
+        if (j.title == j.url) j.title = fresh.optString("title", j.url)
+        if (j.thumbnail.isEmpty()) j.thumbnail = fresh.optString("thumbnail")
         val id = fresh.optString("id").ifEmpty { null }
         val dur = fresh.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
         val changed = (j.srcId != null && id != null && id != j.srcId) ||
@@ -359,6 +361,33 @@ object Jobs {
         if (changed) wipe(j, tmp, "تغيّر الملف الأصلي (المعرّف أو المدة) فلم يُلحَق بالجزء القديم وبدأ من جديد")
         if (j.srcId == null) j.srcId = id
         if (j.srcDuration == 0.0) j.srcDuration = dur
+    }
+
+    /** يجلب العنوان والصورة في الخلفية؛ لا نؤخر بدء تنزيل الملف بانتظار بيانات العرض. */
+    private fun enrichMetadataAsync(j: Job) {
+        thread(name = "meta-${j.id}", isDaemon = true) {
+            try {
+                val info = Engine.info(j.url)
+                synchronized(lock) {
+                    if (jobs[j.id] !== j || j.status == "canceled") return@thread
+                    if (j.title == j.url) j.title = info.optString("title", j.url)
+                    if (j.thumbnail.isEmpty()) j.thumbnail = info.optString("thumbnail")
+                    if (j.duration <= 0.0) j.duration = info.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
+                    val options = info.optJSONArray("options")
+                    if (options != null) for (i in 0 until options.length()) {
+                        val option = options.optJSONObject(i) ?: continue
+                        if (option.optString("id") == j.option) {
+                            j.label = option.optString("label", j.label)
+                            break
+                        }
+                    }
+                    save(j)
+                }
+                onProgress()
+            } catch (_: Exception) {
+                // بيانات العرض اختيارية؛ فشلها لا يوقف التنزيل.
+            }
+        }
     }
 
     private fun run(j: Job) {
@@ -373,12 +402,11 @@ object Jobs {
             j.progress = if (have > 0 && j.total > 0) minOf(99.0, have * 100.0 / j.total) else 0.0
             if (have > 0) j.note = "استئناف من ${mb(have)} المحفوظة"
             checkStorage(j, have)
-            if (j.title == j.url) {
-                try { Engine.info(j.url).let { j.title = it.optString("title", j.url); j.thumbnail = it.optString("thumbnail") } } catch (_: Exception) {}
-            }
-            if (have > 0 && (j.verify || j.failKind in setOf(Fail.LINK_EXPIRED.name, Fail.FORBIDDEN.name, Fail.COOKIES.name, Fail.NO_RESUME.name, Fail.CORRUPT.name))) {
-                verifyIdentity(j, tmp)
-            }
+            val mustVerify = have > 0 && (j.verify || j.failKind in setOf(
+                Fail.LINK_EXPIRED.name, Fail.FORBIDDEN.name, Fail.COOKIES.name, Fail.NO_RESUME.name, Fail.CORRUPT.name
+            ))
+            if (j.title == j.url && !mustVerify) enrichMetadataAsync(j)
+            if (mustVerify) verifyIdentity(j, tmp)
             j.verify = false
             save(j)
             val out = Engine.download(j, tmp)
