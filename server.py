@@ -61,7 +61,7 @@ COOKIES = core.CookieStore(DATA, lambda: SETTINGS.get("cookies_enabled", True))
 
 
 # ───────────────────────── الإعدادات والمهام (حفظ على القرص) ─────────────────────────
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 
 def load_state():
